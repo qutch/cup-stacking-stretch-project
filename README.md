@@ -155,6 +155,25 @@ The node logs each phase: `[START]` → `[AIM_HEAD]` → `[READY]` → `[ALIGN]`
 `[DONE]`. On any problem it stops the robot and logs `[FAILED] <reason>`; when asked to
 stop it logs `[STOPPED] <why>`.
 
+## Placing one cup
+
+The first placement controller assumes the robot is already beside and aligned with the
+taped stacking area, holding one upright cup. It does not pick up a cup, navigate to the
+area, or loop through all six placements. It detects the tape and cups already inside it,
+chooses the first unoccupied position in the flipped 3-2-1 layout, flips the held cup with
+the wrist roll, lowers and releases it, then checks the camera for the placed cup.
+
+With the sim and workspace sourced:
+
+```bash
+ros2 launch stack_cups place_cup.launch.py config:=sim
+```
+
+For a real robot use `config:=robot`; `step_confirm` is enabled there. Before trying the
+flip with a cup, run `python3 sim/check_robot_layer.py` and confirm `RESULT PASS wrist roll
+flip`. The sim/real wrist limits and cup retention during a flip still need hands-on
+verification. Each invocation places at most one cup.
+
 ## Stopping and running step by step
 
 Any of these stops the robot at once (roadmap 0.6):
@@ -654,23 +673,24 @@ which also sizes the sim's cups).
 
 **Owner:** Dan
 
-- [ ] **4.1 Define the 3-2-1 layout relative to the tape**
+- [x] **4.1 Define the 3-2-1 layout relative to the tape**
   - 3 base cups at fixed spots along one tape edge (spacing is a parameter).
   - 2 middle cups, each centered between two base cups.
   - 1 top cup, centered between the two middle cups.
-- [ ] **4.2 See the current pyramid**: find every cup inside the tape (upside down
-      confirms it's placed), sort into rows by height, compare against the 6 spots.
-- [ ] **4.3 Choose the next spot**
-  - Fill base, then middle, then top.
-  - Base cups go on the table; upper cups go between the measured positions of the two
-    cups below, at the measured height of their tops.
-- [ ] **4.4 Plan the placement** (partial: extend `plan_reach`)
+- [ ] **4.2 See the current pyramid** (first implementation): detect red cups within the
+      tape and match their positions and heights to the six expected spots. Validate this
+      against the sim camera and real cups.
+- [x] **4.3 Choose the next spot**: fill base, then middle, then top; upper rows are
+      centered between the cups below.
+- [ ] **4.4 Plan the placement** (first implementation uses `plan_reach`; needs sim and
+      real validation)
   - Add the grasp-point-to-rim distance and a clearance margin.
   - Check the top cup is within the lift's range.
   - Upper rows need about ±1 cm accuracy.
-- [ ] **4.5 Move above the spot and lower slowly**: keep the arm above placed cups while
-      extending; reuse `move_joint_precise`.
-- [ ] **4.6 Release and back away**: open gently, raise straight up, retract.
-- [ ] **4.7 Check the placement**: new cup in place, cups below unmoved; stop and report
-      if something fell.
+- [ ] **4.5 Move above the spot and lower slowly** (first implementation is in `place_cup`;
+      validate clearance and motion in the sim)
+- [ ] **4.6 Release and back away** (first implementation is in `place_cup`; validate the
+      cup stays seated)
+- [ ] **4.7 Check the placement** (first implementation checks camera occupancy; validate
+      false positives and cup movement in the sim)
 - [ ] **4.8 Loop for the next cup** until all 6 are placed.

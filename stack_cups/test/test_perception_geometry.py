@@ -104,6 +104,16 @@ def test_backproject_drops_missing_and_out_of_range_depth():
     assert len(P.backproject(depth, K)) == 1
 
 
+def test_tape_surface_returns_polygon_and_height():
+    img = np.zeros((H, W, 3), np.uint8)
+    img[60:100, 100:160] = (255, 0, 0)
+    depth = np.full((H, W), 1.0, np.float32)
+    area, top = P.tape_surface(depth, K, img, K, (np.eye(3), np.zeros(3)),
+                               (np.eye(3), np.zeros(3)))
+    assert area is not None and len(area) >= 3
+    assert top == pytest.approx(1.0)
+
+
 def test_locate_cup_finds_the_cylinder_center_and_radius():
     img, depth, R, t = render()
     bbox, mask = P.find_red_blob(img)

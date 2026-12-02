@@ -317,18 +317,27 @@ def split_cups(pts, cam_xy, bin_m=0.01, min_rise=0.015, gap=0.03, min_pts=8,
     return [pts[k] for k in out]
 
 
+def tape_surface(depth, K_depth, img, K_color, T_base, T_cd, opts=None, min_pts=30):
+    """The tape hull in base_link xy and its median height, or (None, None) if not visible."""
+    mask = tape_mask(img, **(opts or {}))
+    if np.count_nonzero(mask) < MIN_AREA:
+        return None, None
+    pts, _ = points_on_mask(depth, K_depth, mask, K_color, *T_cd, step=2)
+    if len(pts) < min_pts:
+        return None, None
+    points = to_base(pts, *T_base)
+    xy = points[:, :2].astype(np.float32)
+    hull = cv2.convexHull(xy).reshape(-1, 2)
+    if len(hull) < 3 or cv2.contourArea(hull) <= 1e-3:
+        return None, None
+    return hull, float(np.median(points[:, 2]))
+
+
 def tape_area(depth, K_depth, img, K_color, T_base, T_cd, opts=None, min_pts=30):
     """The taped stacking area as a convex polygon (Nx2 float32, base_link xy), or None
     when too little tape is in view."""
-    mask = tape_mask(img, **(opts or {}))
-    if np.count_nonzero(mask) < MIN_AREA:
-        return None
-    pts, _ = points_on_mask(depth, K_depth, mask, K_color, *T_cd, step=2)
-    if len(pts) < min_pts:
-        return None
-    xy = to_base(pts, *T_base)[:, :2].astype(np.float32)
-    hull = cv2.convexHull(xy).reshape(-1, 2)
-    return hull if len(hull) >= 3 and cv2.contourArea(hull) > 1e-3 else None
+    area, _ = tape_surface(depth, K_depth, img, K_color, T_base, T_cd, opts, min_pts)
+    return area
 
 
 def in_area(xy, area):

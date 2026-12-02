@@ -98,3 +98,13 @@
     arm_len: 0.270            # verify on the robot (sim/check_robot_layer.py measures it)
     yaw_sign: 1.0             # verify on the robot (sim/check_robot_layer.py measures it)
     yaw_check_tol: 0.010
+
+    # ---------------------------------------------------------------- place_cup
+    place_head_pan: -1.57
+    place_head_tilt: -0.6
+    stack_gap: 0.01
+    stack_area_margin: 0.01
+    stack_spot_xy_tol: 0.04
+    stack_spot_z_tol: 0.05
+    stack_approach_clearance: 0.02
+    stack_flip_lift: 0.95
