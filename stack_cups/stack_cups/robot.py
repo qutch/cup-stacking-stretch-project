@@ -85,6 +85,9 @@ GRIPPER_JOINTS = ("joint_gripper_finger_left", "joint_gripper_finger_right",
 LINEAR_JOINTS = ("joint_lift", "wrist_extension", "joint_arm")
 
 
+WRIST_YAW = "joint_wrist_yaw"
+
+
 class JointBlocked(RuntimeError):
     """A joint stopped short because something is in its way (e.g. the gripper against a
     cup). Reported by the patched sim server (sim/patches) as "<joint> blocked at ..."."""
@@ -320,7 +323,8 @@ class CupRobot(hm.HelloNode):
             self.move({j: x for j, x in pose.items() if j not in GRIPPER_JOINTS}, timeout)
             self.move(grip, timeout)
             return
-        goal_pose = pose if grip else self._speed_limited(pose)
+        goal_pose = self.driver_pose(pose if grip else self._speed_limited(pose),
+                                     self.yaw_offset())
         future = self.move_to_pose(goal_pose, blocking=False)
         if future is None:
             raise RuntimeError(f"invalid move (see the move_to_pose error above): {pose}")
@@ -404,10 +408,27 @@ class CupRobot(hm.HelloNode):
         return missed
 
     def joint_pos(self, name):
+        """The joint's position from joint_states; the wrist yaw less wrist_yaw_offset."""
         js = self.joint_state
         if name in js.name:
-            return float(js.position[js.name.index(name)])
+            pos = float(js.position[js.name.index(name)])
+            return pos - self.yaw_offset() if name == WRIST_YAW else pos
         return None
+
+    def yaw_offset(self):
+        return float(self.rcfg.get("wrist_yaw_offset", 0.0))
+
+    @staticmethod
+    def driver_pose(pose, yaw_offset):
+        """A pose in true angles -> what to send the driver: the wrist yaw plus
+        `yaw_offset` (values may be positions or (position, speed, acceleration))."""
+        if not yaw_offset or WRIST_YAW not in pose:
+            return pose
+        out = dict(pose)
+        x = out[WRIST_YAW]
+        out[WRIST_YAW] = ((float(x[0]) + yaw_offset,) + tuple(x[1:]) if isinstance(x, tuple)
+                          else float(x) + yaw_offset)
+        return out
 
     def joint_effort(self, name):
         """The joint's effort from joint_states, or None if not reported (the sim reports
@@ -564,6 +585,16 @@ class CupRobot(hm.HelloNode):
         if T is None or lift is None or ext is None:
             return None
         g = T[1]
+        off = self.yaw_offset()
+        if off:
+            # TF shows the gripper at the yaw reading, wrist_yaw_offset away from where it
+            # really is: turn the grasp point back about the wrist yaw axis (the URDF's
+            # joint_wrist_yaw turns about its frame's -z)
+            W = self.lookup(base_frame, "link_wrist_yaw")
+            if W is None:
+                return None
+            axis = W[0] @ np.array([0.0, 0.0, -1.0])
+            g = W[1] + motion.rotate_about(g - W[1], axis, -off)
         return {"h": g[2] - lift, "c": -g[1] - ext, "x": g[0]}
 
     # --------------------------------------------------------------------- base

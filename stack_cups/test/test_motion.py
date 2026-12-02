@@ -63,3 +63,11 @@ def test_odom_to_base_inverts_base_to_odom():
     p = np.array([0.3, -0.55])
     pose = (-0.08, 0.005, 0.02)
     assert M.odom_to_base(M.base_to_odom(p, pose), pose) == pytest.approx(p)
+
+
+def test_rotate_about_a_vertical_axis():
+    v = M.rotate_about([0.27, 0.0, 0.0], [0.0, 0.0, 1.0], np.pi / 2)
+    assert v == pytest.approx([0.0, 0.27, 0.0], abs=1e-9)
+    # about -z it turns the other way; the axis component stays
+    v = M.rotate_about([0.27, 0.0, 0.1], [0.0, 0.0, -1.0], np.pi / 2)
+    assert v == pytest.approx([0.0, -0.27, 0.1], abs=1e-9)

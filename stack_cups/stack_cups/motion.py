@@ -50,6 +50,13 @@ def robust_center(points, max_spread):
     return center, spread, spread <= max_spread
 
 
+def rotate_about(v, axis, angle):
+    """Vector `v` turned by `angle` (rad, right hand) about the unit `axis` (Rodrigues)."""
+    v, a = np.asarray(v, float), np.asarray(axis, float) / np.linalg.norm(axis)
+    c, s = np.cos(angle), np.sin(angle)
+    return v * c + np.cross(a, v) * s + a * float(a @ v) * (1.0 - c)
+
+
 def base_to_odom(p_xy, pose):
     """A point's xy in base_link -> its xy in odom, given the base pose (x, y, yaw)."""
     x, y, yaw = pose

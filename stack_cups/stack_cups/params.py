@@ -22,6 +22,10 @@ ROBOT = {
     # Position mode for arm and head moves, navigation mode for base moves (switching
     # as needed, roadmap 1.3b). False = stay in navigation mode for everything.
     "switch_modes": True,
+    # rad: the wrist yaw reading at which the gripper really points straight out (0 when
+    # the wrist is calibrated). Added to every wrist yaw command, taken off every reading,
+    # and the grasp point from TF is turned back by it, so the code works in true angles.
+    "wrist_yaw_offset": 0.0,
     # Joint speed limits passed with every arm/lift/wrist/head move; 0 = driver default.
     # The sim ignores them; on the robot they keep the first runs slow.
     "max_joint_speed_m": 0.0,  # m/s for joint_lift and wrist_extension
