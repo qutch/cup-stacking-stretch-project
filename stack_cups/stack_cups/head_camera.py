@@ -29,6 +29,12 @@ TOPICS = {
 }
 
 
+# Share of a fresh measurement's samples that must agree (within max_spread); the rest
+# are dropped. On the real robot (camera at ~9 fps) a frame or two taken while the head
+# was still turning landed 0.2-1 m off and failed measurements the others agreed on.
+MIN_AGREE = 0.6
+
+
 class HeadCamera:
     def __init__(self, robot, topics=None):
         """robot: a started CupRobot (its node, TF, clock and odometry are used)."""
@@ -170,7 +176,7 @@ class HeadCamera:
 
         def center():
             k = "odom_point" if all("odom_point" in s for s in found) else key
-            return (k, *M.robust_center([s[k] for s in found], max_spread))
+            return (k, *M.robust_center([s[k] for s in found], max_spread, MIN_AGREE))
 
         k, c, spread, ok = center()
         if not ok:

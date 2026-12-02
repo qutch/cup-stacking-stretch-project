@@ -86,7 +86,7 @@
     drive_tol: 0.005
     align_tol: 0.008
     max_drives: 3
-    settle_s: 0.2             # the D435i streams at 15-30 Hz
+    settle_s: 0.5             # stretch-re2-2204's D435i streams at ~9 fps: frames arrive late
     sample_dt: 0.07
     samples: 5
     max_spread: 0.01
