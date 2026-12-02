@@ -76,7 +76,7 @@
     search_pan_steps: 2
     search_tilt_up: 0.3
     search_drive_step: 0.4
-    search_drive_max: 0.4      # blind drive: verify the path is clear
+    search_drive_max: 1.0      # blind drive along the table: keep the path clear
     search_samples: 3
     ready_above_cup: 0.05     # higher hides the cup from the head camera
     v_max: 0.05

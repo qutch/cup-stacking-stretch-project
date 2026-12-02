@@ -126,14 +126,42 @@ class FindCup(CupRobot):
         return P.measure_cup(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
                              snap["T_base"], snap["T_cd"], full, target=target, opts=opts)
 
+    def clear_the_view(self):
+        """Arm in and wrist straight before READY looks for the cup. A wrist left drooped
+        (a runstop) or turned (an earlier run) hangs the gripper between the head camera
+        and the cup: the color image still showed the cup, but the depth camera, beside it,
+        got no points on it, so READY searched and went to another cup (real robot)."""
+        joints = ("wrist_extension", "joint_wrist_yaw", "joint_wrist_pitch", "joint_wrist_roll")
+        now = [self.joint_pos(j) for j in joints]
+        if None in now or max(abs(v) for v in now) < 0.05:
+            return
+        self.log(f"[READY] arm in and wrist straight before looking (arm {now[0]:.2f} m, "
+                 f"wrist yaw {now[1]:+.2f}, pitch {now[2]:+.2f}, roll {now[3]:+.2f})")
+        self.move({"wrist_extension": 0.0})
+        self.move({"joint_wrist_yaw": 0.0, "joint_wrist_pitch": 0.0, "joint_wrist_roll": 0.0})
+        for joint in joints[1:]:
+            self.wait_joint_still(joint)
+
     def measure_fresh(self, samples=None, full=False):
         """The cup measured while stopped (median of `samples`), with the median radius,
         and with `full` also the median table top and the nearest table edge."""
         c = self.cfg
+        locked = False
+        if self.target_odom is None:
+            # No cup chosen yet: lock onto the one a first look picks (the closest), so every
+            # sample is of that cup. Otherwise each sample picks the closest itself, and with
+            # two cups about as close the median mixed them (real robot: "spread 447 mm", so
+            # READY searched and went to the other cup).
+            first, pose = self.measure(False), self.odom_pose()
+            if "cup" in first and pose is not None:
+                self.target_odom = M.base_to_odom(first["cup"][:2], pose)
+                locked = True
         m = self.camera.measure_fresh(lambda: self.measure(full), samples or c["samples"],
                                       c["settle_s"], c["sample_dt"], c["max_spread"],
                                       key="cup", on_sample=self.show)
         if m is None:
+            if locked:
+                self.target_odom = None
             return None
         if "odom_point" in m:
             # track this cup from now on (roadmap 1.1): later measurements take the cup
@@ -376,6 +404,7 @@ class FindCup(CupRobot):
 
     def ready_arm(self):
         self.set_phase("READY", "measuring the cup, raising the lift, straightening the wrist")
+        self.clear_the_view()
         m = self.find_target()
         last = m["samples"][-1]
         placed = sum(P.in_area(c["cup"][:2], last.get("tape_area")) for c in last["cups"])

@@ -24,9 +24,10 @@ def camera_rotation(tilt=math.radians(30)):
     return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]]) @ look
 
 
-def render(cups, tape=None, color=RED_BGR):
+def render(cups, tape=None, color=RED_BGR, notes=()):
     """cups: list of (x, y, r) solid cylinders 10 cm tall on the table. tape: (x0, x1, y0,
-    y1, width), a taped rectangle outline on the table. Returns (img, depth, R, t)."""
+    y1, width), a taped rectangle outline on the table. notes: (x0, x1, y0, y1) filled blue
+    squares on the table (other blue things). Returns (img, depth, R, t)."""
     R = camera_rotation()
     fx, fy, cx, cy = K[0], K[4], K[2], K[5]
     vs, us = np.mgrid[0:H, 0:W]
@@ -46,6 +47,10 @@ def render(cups, tape=None, color=RED_BGR):
         inner = (p[..., 0] > x0 + w) & (p[..., 0] < x1 - w) & (p[..., 1] > y0 + w) & (
             p[..., 1] < y1 - w)
         img[table & outer & ~inner] = TAPE_BGR
+    for x0, x1, y0, y1 in notes:
+        p = CAM_T + s_table[..., None] * rays
+        img[table & (p[..., 0] > x0) & (p[..., 0] < x1) & (p[..., 1] > y0) & (p[..., 1] < y1)] = (
+            TAPE_BGR)
     best = np.where(table, s_table, np.inf)
     for x, y, r in cups:
         ox, oy = CAM_T[0] - x, CAM_T[1] - y
@@ -115,6 +120,17 @@ def test_cups_inside_the_tape_are_ignored():
     assert m["tape_area"] is not None
     assert len(m["cups"]) == 2
     assert m["cup"][0] == pytest.approx(1.3, abs=0.02)  # the near one is already placed
+
+
+def test_other_blue_things_do_not_make_the_taped_area():
+    # the tape at one end of the table, a blue note at the other, a loose cup between:
+    # the hull of all the blue covered the cup, and it was skipped as already stacked
+    tape = (1.25, 1.55, 0.15, 0.45, 0.0125)
+    note = (0.70, 0.80, -0.45, -0.35)
+    m = measure(render([(1.0, 0.0, 0.03)], tape=tape, notes=[note]))
+    assert m["tape_area"] is not None
+    assert m["cup"][0] == pytest.approx(1.0, abs=0.02)
+    assert m["tape_area"][:, 0].min() > 1.1  # only the tape
 
 
 def test_only_placed_cups_is_a_miss():
