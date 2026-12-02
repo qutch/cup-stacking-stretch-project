@@ -33,9 +33,12 @@ def camera_rotation(pan=-math.pi / 2, tilt=math.radians(40)):
     return turn @ pitch_down @ look
 
 
-def render(area=AREA, pan=-math.pi / 2, tilt=math.radians(40), occluder=None):
+def render(area=AREA, pan=-math.pi / 2, tilt=math.radians(40), occluder=None, person=None,
+           note=None):
     """(bgr image, depth in meters, R, t). occluder: (u0, u1) image columns covered by
-    something red 0.3 m in front of the camera (like the cup in the gripper)."""
+    something red 0.3 m in front of the camera (like the cup in the gripper). person:
+    (y, x0, x1, z0, z1), an upright blue panel facing the robot behind the table (a dark
+    blue jacket). note: (x0, x1, y0, y1), a small filled blue square on the table."""
     R = camera_rotation(pan, tilt)
     fx, fy, cx, cy = K[0], K[4], K[2], K[5]
     vs, us = np.mgrid[0:H, 0:W]
@@ -57,6 +60,17 @@ def render(area=AREA, pan=-math.pi / 2, tilt=math.radians(40), occluder=None):
     inner = (np.abs(lx) < a - h) & (np.abs(ly) < b - h)
     tape = table & outer & ~inner
     img[tape] = BLUE
+    if note is not None:
+        x0, x1, y0, y1 = note
+        img[table & (px > x0) & (px < x1) & (py > y0) & (py < y1)] = BLUE
+    if person is not None:
+        y, x0, x1, z0, z1 = person
+        with np.errstate(divide="ignore", invalid="ignore"):
+            sp = (y - CAM_T[1]) / rays[..., 1]
+        bx, bz = CAM_T[0] + sp * rays[..., 0], CAM_T[2] + sp * rays[..., 2]
+        body = (sp > 0) & (bx > x0) & (bx < x1) & (bz > z0) & (bz < z1) & ~(table & (s < sp))
+        depth[body] = sp[body]
+        img[body] = BLUE
     if occluder is not None:
         cols = (us >= occluder[0]) & (us < occluder[1])
         depth[cols] = 0.3
@@ -128,3 +142,18 @@ def test_fold_direction_and_rectangle_edges():
     assert (yaw, length, width) == pytest.approx((0.0, 2.0, 1.0))
     yaw, length, width = T.rectangle_edges(square[1:] + square[:1])
     assert (yaw, length, width) == pytest.approx((0.0, 2.0, 1.0))
+
+
+def test_blue_clothes_behind_the_table_are_not_the_tape():
+    # as on the real robot: a dark blue jacket behind the table outnumbers the tape
+    m = locate(person=(-1.5, -0.4, 0.4, 0.75, 1.5))
+    assert "why" not in m, m.get("why")
+    assert m["tape"][0] == pytest.approx(AREA["x"], abs=0.01)
+    assert m["tape"][1] == pytest.approx(AREA["y"], abs=0.01)
+    assert m["tape"][2] == pytest.approx(TABLE_Z, abs=0.01)
+
+
+def test_a_small_blue_note_alone_is_not_a_taped_area():
+    far = dict(AREA, x=3.0)  # the tape out of view
+    m = locate(area=far, note=(-0.05, 0.03, -0.62, -0.54))
+    assert "why" in m and "too small" in m["why"]

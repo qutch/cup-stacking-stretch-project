@@ -16,7 +16,11 @@ import numpy as np
 from stack_cups import perception as P
 
 MIN_POINTS = 50  # depth points on the tape needed for a measurement
-PLANE_TOL = 0.02  # m: keep tape points this close to their median height
+PLANE_TOL = 0.02  # m: keep tape points this close to their most common height
+PATCH_CELL = 0.03  # m: grid cell for joining blue points into patches
+PATCH_BRIDGE = 0.15  # m: patches this close (each side of a gap) are one, e.g. the tape
+# cut in two by the cup in the gripper
+MIN_SIDE = 0.12  # m: a taped area's shorter side is at least this (else other blue)
 
 
 def fold_direction(angle):
@@ -54,6 +58,42 @@ def tape_points(img, depth, K_color, K_depth, T_base, T_cd, step=2, colour=None)
     return P.to_base(pts[on_blue], *T_base), mask
 
 
+def tape_patch(pts, min_points=MIN_POINTS, flat_tol=PLANE_TOL, cell=PATCH_CELL,
+               bridge=PATCH_BRIDGE):
+    """The tape's points out of all tape-blue points: (points, height) or (None, why).
+
+    The tape lies flat on the table, so keep the points within `flat_tol` of their most
+    common height (upright blue things, people's dark clothes and the lab's walls, spread
+    over many heights), join them into patches (in `cell`-sized steps, across gaps up to
+    2 x `bridge`, so the tape stays one patch where the held cup hides part of it), and
+    take the patch spread over the largest area. On the real robot a jacket behind the table made up
+    30,000 of 31,000 blue pixels: around their median height, the "tape" was the jacket,
+    and its center moved 15-77 cm from frame to frame."""
+    levels, counts = np.unique(np.round(pts[:, 2] / 0.01), return_counts=True)
+    z = float(levels[np.argmax(counts)] * 0.01)
+    flat = pts[np.abs(pts[:, 2] - z) < flat_tol]
+    if len(flat) < min_points:
+        return None, f"only {len(flat)} blue points at one height ({z:.3f} m)"
+    ij = np.floor((flat[:, :2] - flat[:, :2].min(axis=0)) / cell).astype(int)
+    grid = np.zeros(ij.max(axis=0) + 1, np.uint8)
+    grid[ij[:, 0], ij[:, 1]] = 1
+    r = int(round(bridge / cell))
+    grid = cv2.dilate(grid, np.ones((2 * r + 1, 2 * r + 1), np.uint8))
+    n, labels = cv2.connectedComponents(grid, connectivity=8)
+    patch = labels[ij[:, 0], ij[:, 1]]
+    best, best_area = None, 0.0
+    for k in range(1, n):
+        p = flat[patch == k]
+        if len(p) < min_points:
+            continue
+        area = cv2.contourArea(cv2.convexHull(p[:, :2].astype(np.float32)))
+        if area > best_area:
+            best, best_area = p, area
+    if best is None:
+        return None, f"no patch of {min_points} or more blue points at one height ({z:.3f} m)"
+    return best, float(np.median(best[:, 2]))
+
+
 def locate_tape(img, depth, K_color, K_depth, T_base, T_cd, step=2, min_points=MIN_POINTS,
                 colour=None):
     """The taped area from one color + depth frame (colour: see tape_points).
@@ -69,14 +109,17 @@ def locate_tape(img, depth, K_color, K_depth, T_base, T_cd, step=2, min_points=M
         out["why"] = (f"too little blue tape in view ({int(np.count_nonzero(mask))} blue pixels, "
                       f"{len(pts)} depth points on them)")
         return out
-    z = float(np.median(pts[:, 2]))
-    pts = pts[np.abs(pts[:, 2] - z) < PLANE_TOL]
-    if len(pts) < min_points:
-        out["why"] = f"only {len(pts)} blue points at the tape's height ({z:.3f} m)"
+    pts, z = tape_patch(pts, min_points)
+    if pts is None:
+        out["why"] = z
         return out
     rect = cv2.minAreaRect(pts[:, :2].astype(np.float32))
     corners = cv2.boxPoints(rect).astype(float)
     yaw, length, width = rectangle_edges(corners)
+    if min(length, width) < MIN_SIDE:
+        out["why"] = (f"the biggest flat blue patch is {length:.2f} x {width:.2f} m: too "
+                      f"small for the taped area")
+        return out
     out.update(tape=np.array([rect[0][0], rect[0][1], z]), yaw=yaw, length=length,
                width=width, corners=corners, n=len(pts))
     return out
