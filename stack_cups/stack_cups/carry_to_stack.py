@@ -53,6 +53,8 @@ GRIPPER = "joint_gripper_finger_left"
 STEPS = ("localize", "navigate", "find_tape", "square", "align")
 PAN_LIMITS, TILT_LIMITS = (-3.9, 1.5), (-1.4, 0.4)  # inside the head joints' ranges
 CARRY_POSE_TOL = 0.2  # rad, wrist pitch and roll of the carry pose (level) within this
+TAPE_RECENTER_LOOKS, TAPE_RECENTER_TOL = 3, 0.02  # FIND_TAPE: looks again, m it may move
+SQUARE_MAX_TURN = 0.35  # rad per SQUARE turn (Nav2 stops within 0.25 rad of its goal)
 
 
 def deg(rad):
@@ -293,7 +295,20 @@ class CarryToStack(CupRobot):
         if m is None:
             raise RuntimeError(f"no tape found at head pans "
                                f"{', '.join(f'{p:+.2f}' for p in pans)}: {self.camera.last_miss}")
-        m = self.tape_fresh() or m  # a second look with the head on the center
+        # Look again with the head on the measured center until two looks agree: a tape
+        # near the edge of the view is seen only in part (on the robot: 0.14 x 0.28 m of a
+        # 0.40 x 0.26 m area, its edge read 34 deg off), and its center moves as more of it
+        # comes into view
+        for _ in range(TAPE_RECENTER_LOOKS):
+            again = self.tape_fresh()
+            if again is None:
+                break
+            moved = float(np.hypot(*(np.asarray(again["tape"][:2]) - np.asarray(m["tape"][:2]))))
+            m = again
+            if moved < TAPE_RECENTER_TOL:
+                break
+            self.log(f"[FIND_TAPE] the center moved {moved * 100:.1f} cm with the head on it; "
+                     f"looking again")
         self.log(f"[FIND_TAPE] {self.describe(m, offs)}")
         return m
 
@@ -309,9 +324,12 @@ class CarryToStack(CupRobot):
                 return m
             if turns == tries:
                 break
-            turned = self.turn_by(yaw, w_max=c["w_max"], w_min=c["w_min"], decel=c["w_decel"],
+            # At most SQUARE_MAX_TURN at a time: a reading from a partial view of the tape can
+            # be far off (34 deg on the robot), and the next look corrects it
+            turn = float(np.clip(yaw, -SQUARE_MAX_TURN, SQUARE_MAX_TURN))
+            turned = self.turn_by(turn, w_max=c["w_max"], w_min=c["w_min"], decel=c["w_decel"],
                                   tol=c["tape_square_tol"] / 4.0)
-            self.log(f"[SQUARE] turn {turns + 1}: asked {deg(yaw):+.1f} deg, odometry says "
+            self.log(f"[SQUARE] turn {turns + 1}: asked {deg(turn):+.1f} deg, odometry says "
                      f"{deg(turned):+.1f} deg")
             self.check_cup("while turning")
             m = self.tape_fresh()
