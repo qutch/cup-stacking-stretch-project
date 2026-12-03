@@ -407,13 +407,23 @@ def _base_to_color(pts_base, R, t, T_cd):
     return to_base(depth_opt, *T_cd)
 
 
-def choose_cup(cups, area=None, target=None, track_radius=0.08):
-    """The cup to pick: not inside the tape `area`; the one nearest `target` (xy in
+def choose_cup(cups, area=None, target=None, track_radius=0.08, max_out=None):
+    """The cup to pick: not inside the tape `area`, nor more than `max_out` out from the
+    base on the arm side (base_link -y: the base drives along x, so the arm cannot reach
+    it; real robot: with the cup set out for it not in view, it went for one 1.9 m out,
+    across the table, and failed measuring it); the one nearest `target` (xy in
     base_link, its last position) if given, else the one closest to the robot.
     Returns (cup or None, why)."""
     loose = [c for c in cups if not in_area(c["cup"][:2], area)]
     placed = len(cups) - len(loose)
+    far = 0
+    if max_out is not None:
+        near = [c for c in loose if -c["cup"][1] <= max_out]
+        far, loose = len(loose) - len(near), near
     note = f" ({placed} inside the tape)" if placed else ""
+    if not loose and far:
+        return None, (f"no loose cup within reach: {far} red cups are more than "
+                      f"{max_out:.1f} m out{note}")
     if not loose:
         return None, (f"no loose cup: all {len(cups)} red cups are inside the tape" if cups
                       else "no red cup found")
@@ -448,7 +458,8 @@ def measure_cup(img, depth, K_color, K_depth, T_base, T_cd, full=True, target=No
         return out
     area = (tape_area(depth, K_depth, img, K_color, T_base, T_cd, o.get("tape"))
             if o.get("ignore_taped", True) else None)
-    chosen, why = choose_cup(cups, area, target, o.get("track_radius", 0.08))
+    chosen, why = choose_cup(cups, area, target, o.get("track_radius", 0.08),
+                             o.get("max_out"))
     out["tape_area"] = area
     if chosen is None:
         out["why"] = why

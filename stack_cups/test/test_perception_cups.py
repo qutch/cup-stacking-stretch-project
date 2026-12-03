@@ -163,3 +163,12 @@ def test_cup_height_is_measured_from_the_table():
     m = P.measure_cup(img, depth, K, K, (R, t), EYE, full=True)
     assert m["table_top"] == pytest.approx(TABLE_Z, abs=0.005)
     assert m["cup_height"] == pytest.approx(0.10, abs=0.01)
+
+
+def test_cups_out_of_reach_are_not_picked():
+    near = {"cup": np.array([0.3, -0.65, 0.8])}
+    far = {"cup": np.array([-0.27, -1.91, 0.76])}  # across the table (real robot)
+    assert P.choose_cup([far, near], max_out=1.2)[0] is near
+    cup, why = P.choose_cup([far], max_out=1.2)
+    assert cup is None and "within reach" in why
+    assert P.choose_cup([far])[0] is far  # no limit given: as before

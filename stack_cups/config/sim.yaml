@@ -33,6 +33,7 @@
     head_tilt: -0.6
     grasp: false
     show_windows: true
+    hold_windows: true        # false: exit after DONE (scripts)
     gripper_open: 0.3         # fingertips ~12 cm apart: clears a 9.5 cm rim
     gripper_closed: -0.1
     gripper_fit_per_m: 6.24
@@ -53,6 +54,7 @@
     red_val_min: 70
     red_min_area: 100
     ignore_taped: true
+    cup_max_out: 1.2          # m out on the arm side: farther is out of reach
     tape_hue_min: 95         # the sim tape is blue
     tape_hue_max: 130
     tape_sat_min: 120
@@ -134,6 +136,7 @@
     stack_area_margin: 0.01
     stack_spot_xy_tol: 0.06       # a placed cup was seen 4.4 cm off its spot
     stack_spot_z_tol: 0.05
+    stack_spot_min_points: 40
     stack_approach_clearance: 0.02
     stack_flip_lift: 0.95
     place_flip: true

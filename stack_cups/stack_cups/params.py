@@ -50,6 +50,9 @@ FIND_CUP = {
     "head_tilt": -0.6,
     "grasp": False,
     "show_windows": True,
+    # with show_windows: after the run keep them open until Ctrl+C (false: exit, so a
+    # script can go on with the next step)
+    "hold_windows": True,
     # joint_gripper_finger_left when open, in sim units (the robot's differ, see README):
     # 0.3 puts the fingertips ~12 cm apart, enough for a 9.5 cm rim. 0.5 (~15 cm) hit the
     # box next to the red cylinder in stretch_mujoco's default scene.
@@ -97,6 +100,9 @@ FIND_CUP = {
     "red_min_area": 100,  # px, smaller red blobs are noise
     # Skip red cups standing inside the taped stacking area (already placed)
     "ignore_taped": True,
+    # m out from the base on the arm side (base_link -y): farther cups are out of the
+    # arm's reach (across the table, on another table) and not picked
+    "cup_max_out": 1.2,
     "tape_hue_min": 95,  # tape colour (HSV); the sim's tape is blue
     "tape_hue_max": 130,
     "tape_sat_min": 120,
@@ -231,6 +237,9 @@ PLACE_CUP = {
     # taken as free (0.04), and the next cup was nearly put on top of it.
     "stack_spot_xy_tol": 0.06,
     "stack_spot_z_tol": 0.05,  # m, center-height error for detecting its row
+    # depth points standing on a spot (a cup-sized cylinder on it) that mean something is
+    # already there, even when it is not seen as a red cup
+    "stack_spot_min_points": 40,
     "stack_approach_clearance": 0.02,  # m above contact while extending/retracting
     "stack_flip_lift": 0.95,  # m, lift before turning the held cup upside down
     # false: the cup is already held rim down (picked up standing rim down), so skip

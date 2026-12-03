@@ -72,3 +72,31 @@ def test_retracted_lowering_clears_the_table():
     assert S.retracted_lowering_clears(0.85, 0.02, 0.73)
     # no approach clearance: the cup would come down to the table, the edge matters
     assert not S.retracted_lowering_clears(0.73, 0.0, 0.73)
+
+
+def _cup_points(xy, bottom_z, height=0.12, radius=0.045, n=400, seed=0):
+    rng = np.random.default_rng(seed)
+    a = rng.uniform(0, 2 * np.pi, n)
+    r = radius * np.sqrt(rng.uniform(0, 1, n))
+    z = rng.uniform(bottom_z, bottom_z + height, n)
+    return np.c_[xy[0] + r * np.cos(a), xy[1] + r * np.sin(a), z]
+
+
+def test_a_cup_on_a_spot_shows_in_depth():
+    table = np.c_[np.random.default_rng(1).uniform(-0.3, 0.2, (3000, 2)) + [0, -0.7],
+                  np.full(3000, 0.73) + np.random.default_rng(2).normal(0, 0.004, 3000)]
+    slots = S.pyramid_slots([-0.07, -0.72], [1.0, 0.0], 0.73, 0.12, 0.095, gap=0.01, base=2)
+    r = 0.75 * 0.095 / 2
+    # empty tape: every spot clear
+    assert all(S.spot_points(table, s["xy"], s["contact_z"], 0.12, r) == 0 for s in slots)
+    # cup 1 on spot 1: spot 1 taken, spot 2 and the top spot clear (its top is at the top
+    # spot's contact height)
+    pts = np.r_[table, _cup_points(slots[0]["xy"], 0.73)]
+    assert S.spot_points(pts, slots[0]["xy"], 0.73, 0.12, r) > 100
+    assert S.spot_points(pts, slots[1]["xy"], 0.73, 0.12, r) == 0
+    assert S.spot_points(pts, slots[2]["xy"], slots[2]["contact_z"], 0.12, r) == 0
+    # both base cups: the top spot is still clear; a cup on it is not
+    pts = np.r_[pts, _cup_points(slots[1]["xy"], 0.73, seed=3)]
+    assert S.spot_points(pts, slots[2]["xy"], slots[2]["contact_z"], 0.12, r) == 0
+    pts = np.r_[pts, _cup_points(slots[2]["xy"], 0.85, seed=4)]
+    assert S.spot_points(pts, slots[2]["xy"], slots[2]["contact_z"], 0.12, r) > 100

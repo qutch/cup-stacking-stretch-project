@@ -85,6 +85,20 @@ def next_slot(slots, cups, xy_tol, z_tol):
     return next((slot for slot in slots if slot["index"] not in occupied), None)
 
 
+def spot_points(points, xy, contact_z, cup_height, radius, above=0.03):
+    """How many depth points (Nx3, in the frame of `xy`) stand on a spot: within `radius`
+    of xy, from `above` over contact_z up to a cup height and a bit over it. A cup there
+    puts many there, seen as a red cup or not; the table or the tops of the cups a spot
+    rests on (at contact_z) do not."""
+    points = np.asarray(points, dtype=float)
+    if len(points) == 0:
+        return 0
+    d = np.linalg.norm(points[:, :2] - np.asarray(xy, dtype=float)[:2], axis=1)
+    z = points[:, 2]
+    return int(np.count_nonzero((d < radius) & (z > contact_z + above)
+                                & (z < contact_z + cup_height + 0.05)))
+
+
 def retracted_lowering_clears(contact_z, approach_clearance, table_top, margin=0.01):
     """Whether the held cup stays above the table top while the retracted arm comes down
     to the approach height (the held cup's lower end `approach_clearance` above

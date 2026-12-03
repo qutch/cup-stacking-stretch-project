@@ -109,6 +109,12 @@ class PlaceCup(CupRobot):
             slot["xy"] = M.base_to_odom(slot["xy"], pose)
         return slots
 
+    def spot_blocked(self, points, xy, slot):
+        """Depth points standing on a slot (base_link xy), or 0 when it is clear."""
+        n = S.spot_points(points, xy, slot["contact_z"], self.cfg["cup_height"],
+                          0.75 * self.cfg["cup_rim_diameter"] / 2.0)
+        return n if n >= self.cfg["stack_spot_min_points"] else 0
+
     def cup_positions_odom(self, cups):
         pose = self.odom_pose()
         return [np.r_[M.base_to_odom(cup["cup"][:2], pose), cup["cup"][2]]
@@ -154,11 +160,30 @@ class PlaceCup(CupRobot):
         self.wait_joint_still("joint_head_pan")
         self.wait_joint_still("joint_head_tilt")
 
-        _, area, table_top, cups = self.observe()
+        snap, area, table_top, cups = self.observe()
         slots = self.make_slots(area, table_top)
         cup_positions = self.cup_positions_odom(cups)
-        slot = S.next_slot(slots, cup_positions, self.cfg["stack_spot_xy_tol"],
-                           self.cfg["stack_spot_z_tol"])
+        taken = S.occupied_slots(slots, cup_positions, self.cfg["stack_spot_xy_tol"],
+                                 self.cfg["stack_spot_z_tol"])
+        # A spot with a cup-sized pile of depth points on it is taken too: the red
+        # detection can miss a placed cup (real robot: 0 placed cups seen, cup 2 was put
+        # on cup 1)
+        points = P.to_base(P.backproject(snap["depth"], snap["K_depth"], step=2),
+                           *snap["T_base"])
+        pose = self.odom_pose()
+        for s in slots:
+            if s["index"] in taken:
+                continue
+            n = self.spot_blocked(points, M.odom_to_base(s["xy"], pose), s)
+            if n:
+                taken.add(s["index"])
+                self.log(f"[SELECT] position {s['index'] + 1}: {n} depth points stand on "
+                         f"it (not seen as a red cup): taken")
+        seen = ", ".join(f"({q[0]:+.3f}, {q[1]:+.3f}, z {q[2]:.3f})"
+                         for q in cup_positions) or "none"
+        self.log(f"[SELECT] red cups in the tape at odom: {seen}; positions taken: "
+                 f"{sorted(k + 1 for k in taken) or 'none'}")
+        slot = next((s for s in slots if s["index"] not in taken), None)
         if slot is None:
             raise RuntimeError(f"all {len(slots)} pyramid positions are already occupied")
         self.log(f"[SELECT] next position {slot['index'] + 1}/{len(slots)}, "
@@ -193,6 +218,10 @@ class PlaceCup(CupRobot):
         snap, _, _, _ = self.observe()
         points = P.to_base(P.backproject(snap["depth"], snap["K_depth"], step=2),
                            *snap["T_base"])
+        n = self.spot_blocked(points, spot[:2], slot)
+        if n:
+            raise RuntimeError(f"position {slot['index'] + 1} is not clear: {n} depth points "
+                               f"stand on it (a cup or something else is already there)")
         edge = P.table_edge_distance(points, spot[0], 0.30, table_top + 0.02)
         # plan_reach's table-edge rule is find_cup's: it lowers the open gripper to grasp
         # height while retracted. Here the retracted arm only comes down until the held cup

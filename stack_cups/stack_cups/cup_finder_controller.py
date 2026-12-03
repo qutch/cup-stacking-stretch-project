@@ -121,6 +121,7 @@ class FindCup(CupRobot):
             "tape": {"hue_min": c["tape_hue_min"], "hue_max": c["tape_hue_max"],
                      "sat_min": c["tape_sat_min"], "val_min": c["tape_val_min"]},
             "track_radius": c["track_radius"],
+            "max_out": c["cup_max_out"],
             "split": {"min_rise": c["split_min_rise"]},
         }
         return P.measure_cup(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
@@ -654,8 +655,9 @@ class FindCup(CupRobot):
             self.set_phase("FAILED", str(e))
         self.log(f"[timing] total {self.now() - self.t_start[0]:.1f} s "
                  f"(wall {time.time() - self.t_start[1]:.1f} s)")
-        # Keep the windows alive until Ctrl+C; with no windows, exit (so launch ends too)
-        while self.cfg["show_windows"] and rclpy.ok():
+        # Keep the windows alive until Ctrl+C; with no windows, or hold_windows false (a
+        # script running the next step), exit (so launch ends too)
+        while self.cfg["show_windows"] and self.cfg["hold_windows"] and rclpy.ok():
             self.show(self.measure(full=False))
             time.sleep(0.1)
 
