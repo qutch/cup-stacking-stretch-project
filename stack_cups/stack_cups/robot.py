@@ -440,7 +440,7 @@ class CupRobot(hm.HelloNode):
         return None
 
     def close_gripper(self, closed, squeeze, max_effort=0.0, step=0.05, stall_tol=0.01,
-                      effort_rise=0.0, baseline_steps=2):
+                      effort_rise=0.0, baseline_steps=2, min_open=0.0):
         """Close the gripper until it touches something, then squeeze a little (roadmap 1.7).
 
         Closes in `step`s toward `closed` (finger units). Contact is when, after a step:
@@ -452,7 +452,10 @@ class CupRobot(hm.HelloNode):
           crushed it flat and found "nothing". Only the effort shows the touch.
         Effort only where joint_states reports it (not in the sim). Then holds at the
         contact position minus `squeeze`, so the grip force is set by `squeeze`, not by
-        how far `closed` is past the object. Returns (finger position, contact), and
+        how far `closed` is past the object. A touch with the fingers less than `min_open`
+        short of `closed` is the fingertips meeting, not an object: closed on nothing (on
+        the real robot their effort rose past effort_rise at -0.099 of -0.100, and the run
+        reported a cup it did not hold). Returns (finger position, contact), and
         keeps the free-closing effort in self.grip_effort_base (None if not reported)."""
         joint = "joint_gripper_finger_left"
         pos = self.joint_pos(joint)
@@ -476,9 +479,14 @@ class CupRobot(hm.HelloNode):
             log(f"gripper step: commanded {cmd:+.3f}, at {pos:+.3f}, effort "
                 f"{'n/a' if effort is None else f'{effort:+.1f}'}"
                 f"{'' if rise is None else f' ({rise:.1f} from the free close)'}")
-            if (pos - cmd > stall_tol
-                    or (max_effort > 0.0 and effort is not None and abs(effort) > max_effort)
-                    or (effort_rise > 0.0 and rise is not None and rise > effort_rise)):
+            touched = (pos - cmd > stall_tol
+                       or (max_effort > 0.0 and effort is not None and abs(effort) > max_effort)
+                       or (effort_rise > 0.0 and rise is not None and rise > effort_rise))
+            if touched and pos - closed < min_open:
+                log(f"gripper fingers met at {pos:+.3f} (closed is {closed:+.3f}): nothing "
+                    f"between them")
+                return pos, False
+            if touched:
                 hold = max(pos - squeeze, closed)
                 self._move_gripper(joint, hold)
                 log(f"gripper touched something at {pos:+.3f} (commanded {cmd:+.3f}, effort "

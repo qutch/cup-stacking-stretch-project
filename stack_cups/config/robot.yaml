@@ -20,7 +20,7 @@
     max_base_speed: 0.1       # m/s, hard cap while testing
     max_turn_rate: 0.3        # rad/s, hard cap while testing
     switch_modes: true
-    wrist_yaw_offset: 1.047   # stretch-re2-2204: straight is 60 deg off its reading (0 on stretch-se3-3134)
+    wrist_yaw_offset: 0.960   # stretch-re2-2204: straight is 55 deg off its reading (0 on stretch-se3-3134)
     max_joint_speed_m: 0.05   # m/s for lift and arm (verify on the robot)
     max_joint_speed_rad: 0.3  # rad/s for head and wrist (verify on the robot)
     step_confirm: true        # confirm each step: Enter, or publish /stack_cups/continue
@@ -40,6 +40,7 @@
     gripper_squeeze: 0.02     # robot: 0.05 crushed a Solo cup
     gripper_max_effort: 0.0   # absolute limit; off: gripper_effort_rise finds the cup
     gripper_effort_rise: 8.0  # verify: a 4-cup stack stalled the fingers at effort -54.8
+    grasp_min_open: 0.05
     gripper_step: 0.025
     grasp_check_lift: 0.08      # > grasp point to cup top
     grasp_slip_tol: 0.01

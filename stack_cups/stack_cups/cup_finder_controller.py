@@ -478,7 +478,8 @@ class FindCup(CupRobot):
             c = self.cfg
             finger, contact = self.close_gripper(c["gripper_closed"], c["gripper_squeeze"],
                                                  c["gripper_max_effort"], step=c["gripper_step"],
-                                                 effort_rise=c["gripper_effort_rise"])
+                                                 effort_rise=c["gripper_effort_rise"],
+                                                 min_open=c["grasp_min_open"])
             self.check_grasp(cup, finger, contact)
             return {"cup": cup, "table_top": top}
         return None

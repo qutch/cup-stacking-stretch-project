@@ -73,7 +73,10 @@ FIND_CUP = {
     # still closed on air (robot only; see CupRobot.close_gripper). A single Solo cup
     # gives way, so the fingers never stop on it; at 0 they crushed it flat. 0 = off.
     "gripper_effort_rise": 0.0,
-    "gripper_step": 0.05,  # finger units per closing step (smaller: a gentler first touch)
+    "gripper_step": 0.05,
+    # finger units: a touch less than this short of gripper_closed is the fingertips
+    # meeting, not a cup (closed on nothing)
+    "grasp_min_open": 0.05,  # finger units per closing step (smaller: a gentler first touch)
     # m, lift to check the cup comes along. Must be more than the grasp point's distance
     # below the cup's top (half a 12 cm cup at center grasps), so the fingers clear a
     # cup that stayed on the table and close on nothing.
