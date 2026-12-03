@@ -222,12 +222,16 @@ PLACE_CUP = {
     # place_cup: the robot is already at the stacking area holding an upright cup
     "place_head_pan": -1.57,
     "place_head_tilt": -0.6,
+    "stack_base_cups": 2,  # cups in the bottom row: 2 = 2-1 (3 cups), 3 = 3-2-1 (6 cups)
     "stack_gap": 0.01,  # m between neighboring cup rims in the base row
     "stack_area_margin": 0.01,  # m clearance from the tape boundary
     "stack_spot_xy_tol": 0.04,  # m, center error for detecting a previously placed cup
     "stack_spot_z_tol": 0.05,  # m, center-height error for detecting its row
     "stack_approach_clearance": 0.02,  # m above contact while extending/retracting
     "stack_flip_lift": 0.95,  # m, lift before turning the held cup upside down
+    # false: the cup is already held rim down (picked up standing rim down), so skip
+    # the flip (an upright cup flipped by the wrist roll slipped out in the sim)
+    "place_flip": True,
 }
 
 ALL = {**ROBOT, **CUP, **FIND_CUP, **CARRY, **PLACE_CUP}

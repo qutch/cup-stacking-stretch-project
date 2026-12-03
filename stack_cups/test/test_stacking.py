@@ -40,3 +40,16 @@ def test_nearby_cup_at_wrong_height_does_not_occupy_slot():
 def test_pyramid_must_fit_inside_the_detected_tape():
     assert S.fits_tape(0.48, 0.30, 0.095, 0.01, 0.01)
     assert not S.fits_tape(0.20, 0.30, 0.095, 0.01, 0.01)
+
+
+def test_two_base_cups_make_a_2_1_pyramid():
+    slots = S.pyramid_slots([0.0, -0.7], [1.0, 0.0], 0.74, 0.12, 0.095, gap=0.01, base=2)
+    assert [s["row"] for s in slots] == [0, 0, 1]
+    step = 0.095 + 0.01
+    assert slots[0]["xy"] == pytest.approx([-step / 2, -0.7])
+    assert slots[1]["xy"] == pytest.approx([step / 2, -0.7])
+    assert slots[2]["xy"] == pytest.approx([0.0, -0.7])  # centered over the two below
+    assert slots[0]["contact_z"] == pytest.approx(0.74)  # on the table
+    assert slots[2]["contact_z"] == pytest.approx(0.74 + 0.12)  # on their upturned bases
+    assert S.fits_tape(0.22, 0.12, 0.095, 0.01, 0.01, base=2)
+    assert not S.fits_tape(0.22, 0.12, 0.095, 0.01, 0.01, base=3)

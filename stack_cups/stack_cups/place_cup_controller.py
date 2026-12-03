@@ -10,6 +10,7 @@ from stack_cups import motion as M
 from stack_cups import params
 from stack_cups import perception as P
 from stack_cups import stacking as S
+from stack_cups import tape as TP
 from stack_cups.align import align_arm
 from stack_cups.head_camera import HeadCamera
 from stack_cups.robot import CupRobot, StopRequested
@@ -67,11 +68,16 @@ class PlaceCup(CupRobot):
                      "hue_max": self.cfg["tape_hue_max"],
                      "sat_min": self.cfg["tape_sat_min"],
                      "val_min": self.cfg["tape_val_min"]}
-        area, table_top = P.tape_surface(
-            snap["depth"], snap["K_depth"], snap["img"], snap["K_color"],
-            snap["T_base"], snap["T_cd"], tape_opts)
-        if area is None or table_top is None:
-            raise RuntimeError("stacking tape or its table surface is not visible")
+        # The rectangle fitted to the tape (tape.locate_tape, as carry_to_stack finds it),
+        # not the hull of the biggest blue patch: a cup placed on the tape cuts its strip,
+        # so the patch was only part of the tape, its center and so every spot moved, and
+        # the next run did not see the placed cup in its spot (sim: put the next cup on it)
+        tape = TP.locate_tape(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
+                              snap["T_base"], snap["T_cd"], colour=tape_opts)
+        if "tape" not in tape:
+            raise RuntimeError(f"stacking tape is not visible: {tape.get('why')}")
+        area = np.asarray(tape["corners"], dtype=np.float32)
+        table_top = float(tape["tape"][2])
         red_opts = {"hue_width": self.cfg["red_hue_width"],
                     "sat_min": self.cfg["red_sat_min"], "val_min": self.cfg["red_val_min"]}
         cups, _ = P.find_cups(
@@ -91,11 +97,13 @@ class PlaceCup(CupRobot):
         center, axis, long_extent, short_extent = S.tape_frame(area)
         c = self.cfg
         if not S.fits_tape(long_extent, short_extent, c["cup_rim_diameter"],
-                           c["stack_gap"], c["stack_area_margin"]):
+                           c["stack_gap"], c["stack_area_margin"],
+                           c["stack_base_cups"]):
             raise RuntimeError(f"pyramid does not fit the visible tape "
                                f"({long_extent:.2f} x {short_extent:.2f} m)")
         slots = S.pyramid_slots(center, axis, table_top, c["cup_height"],
-                                c["cup_rim_diameter"], c["stack_gap"])
+                                c["cup_rim_diameter"], c["stack_gap"],
+                                c["stack_base_cups"])
         pose = self.odom_pose()
         for slot in slots:
             slot["xy"] = M.base_to_odom(slot["xy"], pose)
@@ -152,13 +160,16 @@ class PlaceCup(CupRobot):
         slot = S.next_slot(slots, cup_positions, self.cfg["stack_spot_xy_tol"],
                            self.cfg["stack_spot_z_tol"])
         if slot is None:
-            raise RuntimeError("all six pyramid positions are already occupied")
-        self.log(f"[SELECT] next position {slot['index'] + 1}/6, row {slot['row'] + 1}; "
-                 f"{len(cup_positions)} placed cups detected")
+            raise RuntimeError(f"all {len(slots)} pyramid positions are already occupied")
+        self.log(f"[SELECT] next position {slot['index'] + 1}/{len(slots)}, "
+                 f"row {slot['row'] + 1}; {len(cup_positions)} placed cups detected")
 
-        self.confirm(f"flip the held cup for position {slot['index'] + 1}")
-        self.set_phase("FLIP", "raising, retracting and inverting the held upright cup")
-        self.flip_held_cup()
+        if self.cfg["place_flip"]:
+            self.confirm(f"flip the held cup for position {slot['index'] + 1}")
+            self.set_phase("FLIP", "raising, retracting and inverting the held upright cup")
+            self.flip_held_cup()
+        else:
+            self.log("[FLIP] skipped (place_flip false): the cup is already held rim down")
         offsets = self.arm_offsets(BASE_FRAME, GRASP_FRAME)
         if offsets is None:
             raise RuntimeError(f"could not read {GRASP_FRAME} from TF after flipping")
@@ -173,8 +184,11 @@ class PlaceCup(CupRobot):
         self.set_phase("ALIGN", "lining the arm up with the selected pyramid position")
         offsets = align_arm(self, measure_spot, offsets, self.cfg, key="spot")
         spot = measure_spot()["spot"]
-        target_grasp_z = (slot["contact_z"] + self.cfg["cup_height"]
-                          - self.cfg["grasp_height"])
+        # the grasp point sits grasp_height from the end the cup stood on: flipped, that
+        # end is up; picked up standing rim down, it is the rim, now at the bottom
+        target_grasp_z = slot["contact_z"] + (
+            self.cfg["cup_height"] - self.cfg["grasp_height"] if self.cfg["place_flip"]
+            else self.cfg["grasp_height"])
 
         snap, _, _, _ = self.observe()
         points = P.to_base(P.backproject(snap["depth"], snap["K_depth"], step=2),
@@ -190,7 +204,8 @@ class PlaceCup(CupRobot):
             raise RuntimeError(f"approach lift {elevated_lift:.3f} m exceeds the safe lift range")
 
         self.confirm(f"lower and release the inverted cup at position {slot['index'] + 1}")
-        self.set_phase("PLACE", f"lowering the inverted cup into position {slot['index'] + 1}/6")
+        self.set_phase("PLACE", f"lowering the inverted cup into position "
+                                f"{slot['index'] + 1}/{len(slots)}")
         self.move_joint_precise("joint_lift", elevated_lift, (0.0, 1.1))
         self.move_joint_precise("wrist_extension", plan["extension"], (0.0, 0.52))
         self.move_joint_precise("joint_lift", plan["lift"], (0.0, 1.1))
@@ -207,9 +222,14 @@ class PlaceCup(CupRobot):
                                     self.cfg["stack_spot_xy_tol"],
                                     self.cfg["stack_spot_z_tol"])
         if slot["index"] not in occupied:
+            seen = ", ".join(f"({q[0]:+.3f}, {q[1]:+.3f}, z {q[2]:.3f})"
+                             for q in verified_positions) or "none"
             raise RuntimeError(f"released cup was not detected in pyramid position "
-                               f"{slot['index'] + 1}")
-        self.set_phase("DONE", f"cup placed and verified in position {slot['index'] + 1}/6")
+                               f"{slot['index'] + 1}: expected at odom ({slot['xy'][0]:+.3f}, "
+                               f"{slot['xy'][1]:+.3f}, z {slot['center_z']:.3f}); cups seen in "
+                               f"the tape: {seen}")
+        self.set_phase("DONE", f"cup placed and verified in position "
+                               f"{slot['index'] + 1}/{len(slots)}")
 
     def run(self):
         try:

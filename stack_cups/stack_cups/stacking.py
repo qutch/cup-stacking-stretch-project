@@ -2,8 +2,6 @@
 
 import numpy as np
 
-from stack_cups.sim_scene import pyramid_spots
-
 
 def tape_frame(area):
     """Return the center, long-axis unit vector, and (long, short) extents of a tape hull."""
@@ -28,8 +26,11 @@ def tape_frame(area):
     return center, axis, float(extents[0]), float(extents[1])
 
 
-def pyramid_slots(center, axis, table_top, cup_height, rim_diameter, gap=0.01):
-    """Build ordered placement slots, base row left-to-right, then middle and top."""
+def pyramid_slots(center, axis, table_top, cup_height, rim_diameter, gap=0.01, base=3):
+    """Ordered placement slots of a flipped pyramid with `base` cups in its bottom row:
+    the base row along `axis`, left to right, then each row up (one cup fewer, every cup
+    centered between the two below it, its rim on their upturned bases). base=3 is the
+    3-2-1 layout of the sim scene; base=2 is 2-1 (3 cups)."""
     center = np.asarray(center, dtype=float)
     axis = np.asarray(axis, dtype=float)
     norm = np.linalg.norm(axis)
@@ -39,20 +40,22 @@ def pyramid_slots(center, axis, table_top, cup_height, rim_diameter, gap=0.01):
         raise ValueError("center and axis must be finite xy vectors")
     if cup_height <= 0.0 or rim_diameter <= 0.0 or gap < 0.0:
         raise ValueError("cup dimensions must be positive and gap must be nonnegative")
+    if int(base) < 1:
+        raise ValueError("a pyramid needs at least one base cup")
     axis = axis / norm
-    poses = pyramid_spots(0.0, 0.0, table_top, cup_height, rim_diameter, gap)
+    step = rim_diameter + gap
     slots = []
-    for i, (offset, _, base_z) in enumerate(poses):
-        row = 0 if i < 3 else 1 if i < 5 else 2
-        contact_z = base_z - cup_height
-        xy = center + offset * axis
-        slots.append({
-            "index": i,
-            "row": row,
-            "xy": xy,
-            "contact_z": contact_z,
-            "center_z": contact_z + cup_height / 2.0,
-        })
+    for row in range(int(base)):
+        count = int(base) - row
+        for k in range(count):
+            contact_z = table_top + row * cup_height
+            slots.append({
+                "index": len(slots),
+                "row": row,
+                "xy": center + (k - (count - 1) / 2.0) * step * axis,
+                "contact_z": contact_z,
+                "center_z": contact_z + cup_height / 2.0,
+            })
     return slots
 
 
@@ -77,13 +80,14 @@ def occupied_slots(slots, cups, xy_tol, z_tol):
 
 
 def next_slot(slots, cups, xy_tol, z_tol):
-    """The first unoccupied slot, or None when all six positions are occupied."""
+    """The first unoccupied slot, or None when every position is occupied."""
     occupied = occupied_slots(slots, cups, xy_tol, z_tol)
     return next((slot for slot in slots if slot["index"] not in occupied), None)
 
 
-def fits_tape(long_extent, short_extent, rim_diameter, gap, margin):
-    """Whether the complete base row and one cup width fit inside the taped rectangle."""
-    needed_long = 2.0 * (rim_diameter + gap) + rim_diameter + 2.0 * margin
+def fits_tape(long_extent, short_extent, rim_diameter, gap, margin, base=3):
+    """Whether the complete base row (`base` cups) and one cup width fit inside the taped
+    rectangle."""
+    needed_long = (int(base) - 1) * (rim_diameter + gap) + rim_diameter + 2.0 * margin
     needed_short = rim_diameter + 2.0 * margin
     return long_extent >= needed_long and short_extent >= needed_short
