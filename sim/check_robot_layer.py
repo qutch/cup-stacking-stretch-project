@@ -65,7 +65,7 @@ def main():
             time.sleep(0.1)
         result("odom", r.odom_pose() is not None, f"{r.odom_topic} -> {r.odom_pose()}")
         r.enter_navigation_mode()
-        for section in (check_joints, check_drives, check_yaw):
+        for section in (check_joints, check_drives, check_yaw, check_wrist_flip):
             try:
                 section(r, args, drive_kw)
             except Exception as e:  # noqa: BLE001 - report and go on to the next section
@@ -162,6 +162,21 @@ def check_yaw(r, args, drive_kw):
            f"yaw {yaw:.3f} rad moved grasp x by {shift * 1000:+.1f} mm -> "
            f"yaw_sign {np.sign(shift):+.0f}, arm_len {abs(shift) / np.sin(yaw):.3f} m")
     r.move({"joint_wrist_yaw": 0.0})
+
+
+def check_wrist_flip(r, args, drive_kw):
+    # ---- Roadmap 3.1: verify the wrist can invert an already-held cup
+    r.move({"joint_lift": 0.8, "wrist_extension": 0.0,
+            "joint_wrist_yaw": 0.0, "joint_wrist_pitch": 0.0,
+            "joint_wrist_roll": 0.0})
+    r.wait_joint_still("joint_wrist_roll")
+    r.move({"joint_wrist_roll": np.pi})
+    r.wait_joint_still("joint_wrist_roll")
+    actual = r.joint_pos("joint_wrist_roll")
+    ok = actual is not None and abs(abs(actual) - np.pi) < 0.05
+    result("wrist roll flip", ok,
+           f"commanded {np.pi:.3f} rad, actual {actual}")
+    r.move({"joint_wrist_roll": 0.0})
 
 
 if __name__ == "__main__":

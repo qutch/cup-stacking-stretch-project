@@ -126,3 +126,12 @@
     reach_target: 0.31
     reach_tol: 0.12
     max_reach: 0.5
+    # ---------------------------------------------------------------- place_cup
+    place_head_pan: -1.57
+    place_head_tilt: -0.6
+    stack_gap: 0.01
+    stack_area_margin: 0.01
+    stack_spot_xy_tol: 0.04
+    stack_spot_z_tol: 0.05
+    stack_approach_clearance: 0.02
+    stack_flip_lift: 0.95

@@ -317,44 +317,52 @@ def split_cups(pts, cam_xy, bin_m=0.01, min_rise=0.015, gap=0.03, min_pts=8,
     return [pts[k] for k in out]
 
 
-def tape_area(depth, K_depth, img, K_color, T_base, T_cd, opts=None, min_pts=30,
-              flat_tol=0.02, cell=0.03):
-    """The taped stacking area as a convex polygon (Nx2 float32, base_link xy), or None
-    when too little tape is in view.
+def tape_surface(depth, K_depth, img, K_color, T_base, T_cd, opts=None, min_pts=30,
+                 flat_tol=0.02, cell=0.03):
+    """The taped stacking area as a convex polygon (Nx2 float32, base_link xy) and its
+    height (the table top under the tape), or (None, None) when too little tape is in view.
 
     The tape lies flat on the table, so only blue points within `flat_tol` of their most
     common height count, joined into patches in `cell`-sized steps, and the patch spread
     over the largest area is the taped rectangle. The hull of every blue point in view
     also took in other blue things (a sticky note at the other end of the table, the
-    lab's blue walls), and with them cups on the open table between, which were then
-    skipped as already stacked (real robot)."""
+    lab's blue walls, people's dark blue clothes), and with them cups on the open table
+    between, which were then skipped as already stacked (real robot); their median height
+    was not the table's."""
     mask = tape_mask(img, **(opts or {}))
     if np.count_nonzero(mask) < MIN_AREA:
-        return None
+        return None, None
     pts, _ = points_on_mask(depth, K_depth, mask, K_color, *T_cd, step=2)
     if len(pts) < min_pts:
-        return None
+        return None, None
     xyz = to_base(pts, *T_base)
     levels, counts = np.unique(np.round(xyz[:, 2] / 0.01), return_counts=True)
     xyz = xyz[np.abs(xyz[:, 2] - levels[np.argmax(counts)] * 0.01) < flat_tol]
     if len(xyz) < min_pts:
-        return None
+        return None, None
     ij = np.floor((xyz[:, :2] - xyz[:, :2].min(axis=0)) / cell).astype(int)
     grid = np.zeros(ij.max(axis=0) + 1, np.uint8)
     grid[ij[:, 0], ij[:, 1]] = 1
     n, labels = cv2.connectedComponents(grid, connectivity=8)
     patch = labels[ij[:, 0], ij[:, 1]]
-    hull, best = None, 0.0
+    hull, best, height = None, 0.0, None
     for k in range(1, n):  # the patch spread over the largest area: the taped rectangle
-        xy = xyz[patch == k, :2].astype(np.float32)
-        if len(xy) < min_pts:
+        sel = xyz[patch == k]
+        if len(sel) < min_pts:
             continue
-        h = cv2.convexHull(xy).reshape(-1, 2)
+        h = cv2.convexHull(sel[:, :2].astype(np.float32)).reshape(-1, 2)
         if len(h) >= 3 and cv2.contourArea(h) > best:
-            hull, best = h, cv2.contourArea(h)
-    if hull is None:
-        return None
-    return hull if len(hull) >= 3 and cv2.contourArea(hull) > 1e-3 else None
+            hull, best, height = h, cv2.contourArea(h), float(np.median(sel[:, 2]))
+    if hull is None or best <= 1e-3:
+        return None, None
+    return hull, height
+
+
+def tape_area(depth, K_depth, img, K_color, T_base, T_cd, opts=None, min_pts=30):
+    """The taped stacking area as a convex polygon (Nx2 float32, base_link xy), or None
+    when too little tape is in view (see tape_surface)."""
+    area, _ = tape_surface(depth, K_depth, img, K_color, T_base, T_cd, opts, min_pts)
+    return area
 
 
 def in_area(xy, area):
