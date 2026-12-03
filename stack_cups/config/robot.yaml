@@ -29,6 +29,8 @@
     aim_head: true
     head_pan: -1.57
     head_tilt: -0.6
+    camera_center_max_pan: 0.08
+    camera_center_deadband_px: 8.0
     grasp: false              # turn on once reaching is trusted
     show_windows: true
     gripper_open: 0.45        # robot: ~15 cm apart (0.5 is the end stop: reopening timed out)

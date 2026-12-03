@@ -414,6 +414,26 @@ class FindCup(CupRobot):
         return align_arm(self, self.measure_fresh, offs, self.cfg, key="cup",
                          why_lost=lambda: self.camera.last_miss)
 
+    def center_camera_on_cup(self):
+        """Make one small head-pan correction so the cup sits near image center."""
+        m = self.measure_fresh()
+        if m is None or m.get("bbox") is None or m.get("img") is None:
+            self.log("[CAMERA_CENTER] no cup image box; leaving the head as-is")
+            return
+        fx = float(self.camera.color_info.k[0])
+        delta = M.camera_pan_delta(m["bbox"], m["img"].shape[1], fx,
+                                   self.cfg["camera_center_max_pan"],
+                                   self.cfg["camera_center_deadband_px"])
+        if delta == 0.0:
+            self.log("[CAMERA_CENTER] cup is already near image center")
+            return
+        pan = self.joint_pos("joint_head_pan")
+        if pan is None:
+            self.log("[CAMERA_CENTER] head pan position unavailable; leaving the head as-is")
+            return
+        self.set_phase("CAMERA_CENTER", f"pan correction {delta:+.3f} rad")
+        self.move({"joint_head_pan": pan + delta})
+
     def reach(self, offs):
         self.set_phase("REACH", "measuring cup and table with depth")
         m = self.measure_fresh(8, full=True)
@@ -506,6 +526,7 @@ class FindCup(CupRobot):
         grasp = None
         if self.step("reach", "lower to the cup and extend the arm"
                               + (", then close the gripper" if self.cfg["grasp"] else "")):
+            self.center_camera_on_cup()
             grasp = self.reach(offs)
         if grasp is not None and self.step("carry", "lift the cup clear and pull the arm in"):
             self.carry(grasp)

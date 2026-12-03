@@ -44,6 +44,16 @@ def test_yaw_for_offset_from_a_turned_wrist():
     assert M.yaw_for_offset(0.05, L, 0.25, 1.0, current_yaw=0.2) is None
 
 
+def test_camera_pan_delta_centers_and_bounds_correction():
+    bbox = (325, 100, 50, 80)
+    delta = M.camera_pan_delta(bbox, image_width=640, focal_length=500,
+                               max_delta=0.08, deadband_px=8)
+    assert delta == pytest.approx(-np.arctan2(30, 500))
+    assert M.camera_pan_delta((600, 100, 30, 80), 640, 500, 0.08, 8) == -0.08
+    assert M.camera_pan_delta((310, 100, 20, 80), 640, 500, 0.08, 8) == 0.0
+    assert M.camera_pan_delta(None, 640, 500, 0.08, 8) == 0.0
+
+
 def test_robust_center_rejects_spread():
     pts = np.array([[0.50, -0.6, 0.8]] * 4 + [[0.53, -0.6, 0.8]])
     c, spread, ok = M.robust_center(pts, max_spread=0.01)

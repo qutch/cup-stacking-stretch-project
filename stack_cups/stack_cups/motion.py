@@ -41,6 +41,17 @@ def yaw_for_offset(dx, arm_len, max_yaw, sign, current_yaw=0.0):
     return float(sign * np.arcsin(shift / arm_len))
 
 
+def camera_pan_delta(bbox, image_width, focal_length, max_delta, deadband_px):
+    """Head-pan correction that moves a detected image box toward its horizontal center."""
+    if bbox is None:
+        return 0.0
+    x, _, width, _ = bbox
+    offset = float(x) + float(width) / 2.0 - float(image_width) / 2.0
+    if abs(offset) <= deadband_px:
+        return 0.0
+    return float(np.clip(-np.arctan2(offset, focal_length), -max_delta, max_delta))
+
+
 def robust_center(points, max_spread):
     """Median of Nx3 points, the largest xy distance of any point from it, and whether
     that spread is within `max_spread`."""

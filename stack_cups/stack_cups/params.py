@@ -44,6 +44,8 @@ FIND_CUP = {
     "aim_head": True,
     "head_pan": -1.57,
     "head_tilt": -0.6,
+    "camera_center_max_pan": 0.08,  # rad, maximum single correction before reaching
+    "camera_center_deadband_px": 8.0,  # ignore smaller image-centering errors
     "grasp": False,
     "show_windows": True,
     # joint_gripper_finger_left when open, in sim units (the robot's differ, see README):
