@@ -322,15 +322,7 @@ class FindCup(CupRobot):
         c = self.cfg
         for i in range(int(c["square_tries"])):
             self._idle(c["settle_s"])  # let the base settle, then use frames from after it
-            self.camera.wait_new_depth(2)
-            snap, why = self.camera.snapshot(BASE_FRAME)
-            if snap is None:
-                raise RuntimeError(f"no camera frame to find the table edge: {why}")
-            R, t = snap["T_base"]
-            pts = P.to_base(P.backproject(snap["depth"], snap["K_depth"], step=2), R, t)
-            edge = P.table_edge_line(pts)
-            if edge is None:
-                raise RuntimeError("could not find the table edge in depth")
+            edge = self.table_edge_fresh()
             self.log(f"[SQUARE] table edge {edge['distance']:.3f} m away, at "
                      f"{math.degrees(edge['angle']):+.1f} deg (top {edge['top']:.3f} m, "
                      f"{edge['bins']} slices)")
@@ -340,6 +332,27 @@ class FindCup(CupRobot):
             self.log(f"[SQUARE] turned {math.degrees(turned):+.1f} deg")
         raise RuntimeError(f"still {math.degrees(edge['angle']):+.1f} deg off the table edge "
                            f"after {int(c['square_tries'])} turns")
+
+    def table_edge_fresh(self, looks=3):
+        """The table edge (P.table_edge_line) in a fresh depth frame, looking again up to
+        `looks` times: on the real robot one frame right after the place step had no edge
+        in it, and the next run found it."""
+        for k in range(looks):
+            self.camera.wait_new_depth(2)
+            snap, why = self.camera.snapshot(BASE_FRAME)
+            if snap is None:
+                raise RuntimeError(f"no camera frame to find the table edge: {why}")
+            R, t = snap["T_base"]
+            pts = P.to_base(P.backproject(snap["depth"], snap["K_depth"], step=2), R, t)
+            edge = P.table_edge_line(pts)
+            if edge is not None:
+                return edge
+            near = int(np.count_nonzero((-pts[:, 1] > 0.22) & (pts[:, 2] > 0.4)
+                                        & (pts[:, 2] < 1.2) & (np.abs(pts[:, 0]) < 0.6)))
+            self.log(f"[SQUARE] no table edge in this frame (look {k + 1} of {looks}): "
+                     f"{near} depth points on the arm side at table heights")
+            self._idle(self.cfg["settle_s"])
+        raise RuntimeError("could not find the table edge in depth")
 
     def look(self, pan, tilt):
         self.move({"joint_head_pan": pan, "joint_head_tilt": tilt})
