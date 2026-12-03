@@ -317,18 +317,71 @@ def split_cups(pts, cam_xy, bin_m=0.01, min_rise=0.015, gap=0.03, min_pts=8,
     return [pts[k] for k in out]
 
 
-def tape_area(depth, K_depth, img, K_color, T_base, T_cd, opts=None, min_pts=30):
-    """The taped stacking area as a convex polygon (Nx2 float32, base_link xy), or None
-    when too little tape is in view."""
+def tape_surface(depth, K_depth, img, K_color, T_base, T_cd, opts=None, min_pts=30,
+                 flat_tol=0.02, cell=0.03):
+    """The taped stacking area as a convex polygon (Nx2 float32, base_link xy) and its
+    height (the table top under the tape), or (None, None) when too little tape is in view.
+
+    The tape lies flat on the table, so only blue points within `flat_tol` of their most
+    common height count, joined into patches in `cell`-sized steps, and the patch spread
+    over the largest area is the taped rectangle. The hull of every blue point in view
+    also took in other blue things (a sticky note at the other end of the table, the
+    lab's blue walls, people's dark blue clothes), and with them cups on the open table
+    between, which were then skipped as already stacked (real robot); their median height
+    was not the table's."""
     mask = tape_mask(img, **(opts or {}))
     if np.count_nonzero(mask) < MIN_AREA:
-        return None
+        return None, None
     pts, _ = points_on_mask(depth, K_depth, mask, K_color, *T_cd, step=2)
     if len(pts) < min_pts:
+        return None, None
+    xyz = to_base(pts, *T_base)
+    levels, counts = np.unique(np.round(xyz[:, 2] / 0.01), return_counts=True)
+    xyz = xyz[np.abs(xyz[:, 2] - levels[np.argmax(counts)] * 0.01) < flat_tol]
+    if len(xyz) < min_pts:
+        return None, None
+    ij = np.floor((xyz[:, :2] - xyz[:, :2].min(axis=0)) / cell).astype(int)
+    grid = np.zeros(ij.max(axis=0) + 1, np.uint8)
+    grid[ij[:, 0], ij[:, 1]] = 1
+    n, labels = cv2.connectedComponents(grid, connectivity=8)
+    patch = labels[ij[:, 0], ij[:, 1]]
+    hull, best, height = None, 0.0, None
+    for k in range(1, n):  # the patch spread over the largest area: the taped rectangle
+        sel = xyz[patch == k]
+        if len(sel) < min_pts:
+            continue
+        h = cv2.convexHull(sel[:, :2].astype(np.float32)).reshape(-1, 2)
+        if len(h) >= 3 and cv2.contourArea(h) > best:
+            hull, best, height = h, cv2.contourArea(h), float(np.median(sel[:, 2]))
+    if hull is None or best <= 1e-3:
+        return None, None
+    return hull, height
+
+
+def tape_area(depth, K_depth, img, K_color, T_base, T_cd, opts=None, min_pts=30):
+    """The taped stacking area as a convex polygon (Nx2 float32, base_link xy), or None
+    when too little tape is in view (see tape_surface)."""
+    area, _ = tape_surface(depth, K_depth, img, K_color, T_base, T_cd, opts, min_pts)
+    return area
+
+
+def tape_rectangle(img, depth, K_color, K_depth, T_base, T_cd, opts=None):
+    """The rectangle fitted to the tape (tape.locate_tape, as carry_to_stack and place_cup
+    find it) as 4x2 float32 base_link xy, or None when it is not found."""
+    from stack_cups import tape as TP  # tape.py imports this module
+    found = TP.locate_tape(img, depth, K_color, K_depth, T_base, T_cd, colour=opts)
+    if "tape" not in found:
         return None
-    xy = to_base(pts, *T_base)[:, :2].astype(np.float32)
-    hull = cv2.convexHull(xy).reshape(-1, 2)
-    return hull if len(hull) >= 3 and cv2.contourArea(hull) > 1e-3 else None
+    return np.asarray(found["corners"], dtype=np.float32).reshape(-1, 2)
+
+
+def merge_areas(*areas):
+    """The convex hull of all given polygons (Nx2 xy; None skipped), or None."""
+    pts = [np.asarray(a, dtype=np.float32).reshape(-1, 2) for a in areas
+           if a is not None and len(a)]
+    if not pts:
+        return None
+    return cv2.convexHull(np.vstack(pts)).reshape(-1, 2)
 
 
 def in_area(xy, area):
@@ -373,13 +426,23 @@ def _base_to_color(pts_base, R, t, T_cd):
     return to_base(depth_opt, *T_cd)
 
 
-def choose_cup(cups, area=None, target=None, track_radius=0.08):
-    """The cup to pick: not inside the tape `area`; the one nearest `target` (xy in
+def choose_cup(cups, area=None, target=None, track_radius=0.08, max_out=None):
+    """The cup to pick: not inside the tape `area`, nor more than `max_out` out from the
+    base on the arm side (base_link -y: the base drives along x, so the arm cannot reach
+    it; real robot: with the cup set out for it not in view, it went for one 1.9 m out,
+    across the table, and failed measuring it); the one nearest `target` (xy in
     base_link, its last position) if given, else the one closest to the robot.
     Returns (cup or None, why)."""
     loose = [c for c in cups if not in_area(c["cup"][:2], area)]
     placed = len(cups) - len(loose)
+    far = 0
+    if max_out is not None:
+        near = [c for c in loose if -c["cup"][1] <= max_out]
+        far, loose = len(loose) - len(near), near
     note = f" ({placed} inside the tape)" if placed else ""
+    if not loose and far:
+        return None, (f"no loose cup within reach: {far} red cups are more than "
+                      f"{max_out:.1f} m out{note}")
     if not loose:
         return None, (f"no loose cup: all {len(cups)} red cups are inside the tape" if cups
                       else "no red cup found")
@@ -412,9 +475,16 @@ def measure_cup(img, depth, K_color, K_depth, T_base, T_cd, full=True, target=No
         out["why"] = (f"no red blob in the image ({red} red pixels)" if red <= o.get(
             "min_area", MIN_AREA) else f"red pixels ({red}) but too few depth points on them")
         return out
-    area = (tape_area(depth, K_depth, img, K_color, T_base, T_cd, o.get("tape"))
-            if o.get("ignore_taped", True) else None)
-    chosen, why = choose_cup(cups, area, target, o.get("track_radius", 0.08))
+    area = None
+    if o.get("ignore_taped", True):
+        # The widest flat blue patch and the rectangle fitted to the tape, together: with
+        # cups standing on the tape the patch can be only part of it, and a cup in the
+        # pyramid was then taken for a loose one and picked (real robot)
+        area = merge_areas(
+            tape_area(depth, K_depth, img, K_color, T_base, T_cd, o.get("tape")),
+            tape_rectangle(img, depth, K_color, K_depth, T_base, T_cd, o.get("tape")))
+    chosen, why = choose_cup(cups, area, target, o.get("track_radius", 0.08),
+                             o.get("max_out"))
     out["tape_area"] = area
     if chosen is None:
         out["why"] = why

@@ -41,13 +41,29 @@ def yaw_for_offset(dx, arm_len, max_yaw, sign, current_yaw=0.0):
     return float(sign * np.arcsin(shift / arm_len))
 
 
-def robust_center(points, max_spread):
+def robust_center(points, max_spread, min_agree=1.0):
     """Median of Nx3 points, the largest xy distance of any point from it, and whether
-    that spread is within `max_spread`."""
+    that spread is within `max_spread`. With min_agree < 1, points farther than
+    `max_spread` from the median are dropped when at least that share of the points is
+    left (then the median and spread are of those): a few bad samples do not fail a
+    measurement the rest agree on."""
     points = np.asarray(points, dtype=float)
     center = np.median(points, axis=0)
-    spread = float(np.max(np.linalg.norm(points[:, :2] - center[:2], axis=1)))
+    dist = np.linalg.norm(points[:, :2] - center[:2], axis=1)
+    keep = dist <= max_spread
+    if min_agree < 1.0 and not keep.all() and keep.sum() >= np.ceil(min_agree * len(points)):
+        points = points[keep]
+        center = np.median(points, axis=0)
+        dist = np.linalg.norm(points[:, :2] - center[:2], axis=1)
+    spread = float(np.max(dist))
     return center, spread, spread <= max_spread
+
+
+def rotate_about(v, axis, angle):
+    """Vector `v` turned by `angle` (rad, right hand) about the unit `axis` (Rodrigues)."""
+    v, a = np.asarray(v, float), np.asarray(axis, float) / np.linalg.norm(axis)
+    c, s = np.cos(angle), np.sin(angle)
+    return v * c + np.cross(a, v) * s + a * float(a @ v) * (1.0 - c)
 
 
 def base_to_odom(p_xy, pose):

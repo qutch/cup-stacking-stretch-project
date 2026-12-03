@@ -121,19 +121,48 @@ class FindCup(CupRobot):
             "tape": {"hue_min": c["tape_hue_min"], "hue_max": c["tape_hue_max"],
                      "sat_min": c["tape_sat_min"], "val_min": c["tape_val_min"]},
             "track_radius": c["track_radius"],
+            "max_out": c["cup_max_out"],
             "split": {"min_rise": c["split_min_rise"]},
         }
         return P.measure_cup(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
                              snap["T_base"], snap["T_cd"], full, target=target, opts=opts)
 
+    def clear_the_view(self):
+        """Arm in and wrist straight before READY looks for the cup. A wrist left drooped
+        (a runstop) or turned (an earlier run) hangs the gripper between the head camera
+        and the cup: the color image still showed the cup, but the depth camera, beside it,
+        got no points on it, so READY searched and went to another cup (real robot)."""
+        joints = ("wrist_extension", "joint_wrist_yaw", "joint_wrist_pitch", "joint_wrist_roll")
+        now = [self.joint_pos(j) for j in joints]
+        if None in now or max(abs(v) for v in now) < 0.05:
+            return
+        self.log(f"[READY] arm in and wrist straight before looking (arm {now[0]:.2f} m, "
+                 f"wrist yaw {now[1]:+.2f}, pitch {now[2]:+.2f}, roll {now[3]:+.2f})")
+        self.move({"wrist_extension": 0.0})
+        self.move({"joint_wrist_yaw": 0.0, "joint_wrist_pitch": 0.0, "joint_wrist_roll": 0.0})
+        for joint in joints[1:]:
+            self.wait_joint_still(joint)
+
     def measure_fresh(self, samples=None, full=False):
         """The cup measured while stopped (median of `samples`), with the median radius,
         and with `full` also the median table top and the nearest table edge."""
         c = self.cfg
+        locked = False
+        if self.target_odom is None:
+            # No cup chosen yet: lock onto the one a first look picks (the closest), so every
+            # sample is of that cup. Otherwise each sample picks the closest itself, and with
+            # two cups about as close the median mixed them (real robot: "spread 447 mm", so
+            # READY searched and went to the other cup).
+            first, pose = self.measure(False), self.odom_pose()
+            if "cup" in first and pose is not None:
+                self.target_odom = M.base_to_odom(first["cup"][:2], pose)
+                locked = True
         m = self.camera.measure_fresh(lambda: self.measure(full), samples or c["samples"],
                                       c["settle_s"], c["sample_dt"], c["max_spread"],
                                       key="cup", on_sample=self.show)
         if m is None:
+            if locked:
+                self.target_odom = None
             return None
         if "odom_point" in m:
             # track this cup from now on (roadmap 1.1): later measurements take the cup
@@ -293,15 +322,7 @@ class FindCup(CupRobot):
         c = self.cfg
         for i in range(int(c["square_tries"])):
             self._idle(c["settle_s"])  # let the base settle, then use frames from after it
-            self.camera.wait_new_depth(2)
-            snap, why = self.camera.snapshot(BASE_FRAME)
-            if snap is None:
-                raise RuntimeError(f"no camera frame to find the table edge: {why}")
-            R, t = snap["T_base"]
-            pts = P.to_base(P.backproject(snap["depth"], snap["K_depth"], step=2), R, t)
-            edge = P.table_edge_line(pts)
-            if edge is None:
-                raise RuntimeError("could not find the table edge in depth")
+            edge = self.table_edge_fresh()
             self.log(f"[SQUARE] table edge {edge['distance']:.3f} m away, at "
                      f"{math.degrees(edge['angle']):+.1f} deg (top {edge['top']:.3f} m, "
                      f"{edge['bins']} slices)")
@@ -311,6 +332,27 @@ class FindCup(CupRobot):
             self.log(f"[SQUARE] turned {math.degrees(turned):+.1f} deg")
         raise RuntimeError(f"still {math.degrees(edge['angle']):+.1f} deg off the table edge "
                            f"after {int(c['square_tries'])} turns")
+
+    def table_edge_fresh(self, looks=3):
+        """The table edge (P.table_edge_line) in a fresh depth frame, looking again up to
+        `looks` times: on the real robot one frame right after the place step had no edge
+        in it, and the next run found it."""
+        for k in range(looks):
+            self.camera.wait_new_depth(2)
+            snap, why = self.camera.snapshot(BASE_FRAME)
+            if snap is None:
+                raise RuntimeError(f"no camera frame to find the table edge: {why}")
+            R, t = snap["T_base"]
+            pts = P.to_base(P.backproject(snap["depth"], snap["K_depth"], step=2), R, t)
+            edge = P.table_edge_line(pts)
+            if edge is not None:
+                return edge
+            near = int(np.count_nonzero((-pts[:, 1] > 0.22) & (pts[:, 2] > 0.4)
+                                        & (pts[:, 2] < 1.2) & (np.abs(pts[:, 0]) < 0.6)))
+            self.log(f"[SQUARE] no table edge in this frame (look {k + 1} of {looks}): "
+                     f"{near} depth points on the arm side at table heights")
+            self._idle(self.cfg["settle_s"])
+        raise RuntimeError("could not find the table edge in depth")
 
     def look(self, pan, tilt):
         self.move({"joint_head_pan": pan, "joint_head_tilt": tilt})
@@ -376,6 +418,7 @@ class FindCup(CupRobot):
 
     def ready_arm(self):
         self.set_phase("READY", "measuring the cup, raising the lift, straightening the wrist")
+        self.clear_the_view()
         m = self.find_target()
         last = m["samples"][-1]
         placed = sum(P.in_area(c["cup"][:2], last.get("tape_area")) for c in last["cups"])
@@ -449,7 +492,8 @@ class FindCup(CupRobot):
             c = self.cfg
             finger, contact = self.close_gripper(c["gripper_closed"], c["gripper_squeeze"],
                                                  c["gripper_max_effort"], step=c["gripper_step"],
-                                                 effort_rise=c["gripper_effort_rise"])
+                                                 effort_rise=c["gripper_effort_rise"],
+                                                 min_open=c["grasp_min_open"])
             self.check_grasp(cup, finger, contact)
             return {"cup": cup, "table_top": top}
         return None
@@ -624,8 +668,9 @@ class FindCup(CupRobot):
             self.set_phase("FAILED", str(e))
         self.log(f"[timing] total {self.now() - self.t_start[0]:.1f} s "
                  f"(wall {time.time() - self.t_start[1]:.1f} s)")
-        # Keep the windows alive until Ctrl+C; with no windows, exit (so launch ends too)
-        while self.cfg["show_windows"] and rclpy.ok():
+        # Keep the windows alive until Ctrl+C; with no windows, or hold_windows false (a
+        # script running the next step), exit (so launch ends too)
+        while self.cfg["show_windows"] and self.cfg["hold_windows"] and rclpy.ok():
             self.show(self.measure(full=False))
             time.sleep(0.1)
 

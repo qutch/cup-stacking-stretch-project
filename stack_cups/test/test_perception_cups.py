@@ -24,9 +24,10 @@ def camera_rotation(tilt=math.radians(30)):
     return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]]) @ look
 
 
-def render(cups, tape=None, color=RED_BGR):
+def render(cups, tape=None, color=RED_BGR, notes=()):
     """cups: list of (x, y, r) solid cylinders 10 cm tall on the table. tape: (x0, x1, y0,
-    y1, width), a taped rectangle outline on the table. Returns (img, depth, R, t)."""
+    y1, width), a taped rectangle outline on the table. notes: (x0, x1, y0, y1) filled blue
+    squares on the table (other blue things). Returns (img, depth, R, t)."""
     R = camera_rotation()
     fx, fy, cx, cy = K[0], K[4], K[2], K[5]
     vs, us = np.mgrid[0:H, 0:W]
@@ -46,6 +47,10 @@ def render(cups, tape=None, color=RED_BGR):
         inner = (p[..., 0] > x0 + w) & (p[..., 0] < x1 - w) & (p[..., 1] > y0 + w) & (
             p[..., 1] < y1 - w)
         img[table & outer & ~inner] = TAPE_BGR
+    for x0, x1, y0, y1 in notes:
+        p = CAM_T + s_table[..., None] * rays
+        img[table & (p[..., 0] > x0) & (p[..., 0] < x1) & (p[..., 1] > y0) & (p[..., 1] < y1)] = (
+            TAPE_BGR)
     best = np.where(table, s_table, np.inf)
     for x, y, r in cups:
         ox, oy = CAM_T[0] - x, CAM_T[1] - y
@@ -117,6 +122,17 @@ def test_cups_inside_the_tape_are_ignored():
     assert m["cup"][0] == pytest.approx(1.3, abs=0.02)  # the near one is already placed
 
 
+def test_other_blue_things_do_not_make_the_taped_area():
+    # the tape at one end of the table, a blue note at the other, a loose cup between:
+    # the hull of all the blue covered the cup, and it was skipped as already stacked
+    tape = (1.25, 1.55, 0.15, 0.45, 0.0125)
+    note = (0.70, 0.80, -0.45, -0.35)
+    m = measure(render([(1.0, 0.0, 0.03)], tape=tape, notes=[note]))
+    assert m["tape_area"] is not None
+    assert m["cup"][0] == pytest.approx(1.0, abs=0.02)
+    assert m["tape_area"][:, 0].min() > 1.1  # only the tape
+
+
 def test_only_placed_cups_is_a_miss():
     tape = (0.75, 1.05, -0.15, 0.15, 0.0125)
     m = measure(render([(0.9, 0.0, 0.03)], tape=tape))
@@ -147,3 +163,28 @@ def test_cup_height_is_measured_from_the_table():
     m = P.measure_cup(img, depth, K, K, (R, t), EYE, full=True)
     assert m["table_top"] == pytest.approx(TABLE_Z, abs=0.005)
     assert m["cup_height"] == pytest.approx(0.10, abs=0.01)
+
+
+def test_cups_out_of_reach_are_not_picked():
+    near = {"cup": np.array([0.3, -0.65, 0.8])}
+    far = {"cup": np.array([-0.27, -1.91, 0.76])}  # across the table (real robot)
+    assert P.choose_cup([far, near], max_out=1.2)[0] is near
+    cup, why = P.choose_cup([far], max_out=1.2)
+    assert cup is None and "within reach" in why
+    assert P.choose_cup([far])[0] is far  # no limit given: as before
+
+
+def test_a_cup_in_the_tape_rectangle_is_not_loose():
+    # the flat blue patch was only the tape's near strip; the fitted rectangle is all of it
+    strip = np.array([[-0.35, -0.49], [0.21, -0.49], [0.21, -0.53], [-0.35, -0.53]],
+                     np.float32)
+    rect = np.array([[-0.36, -0.50], [-0.35, -0.95], [0.22, -0.94], [0.21, -0.49]],
+                    np.float32)
+    pyramid_cup = {"cup": np.array([-0.12, -0.72, 0.79])}
+    loose = {"cup": np.array([0.6, -0.65, 0.79])}
+    assert P.choose_cup([pyramid_cup], strip)[0] is pyramid_cup  # the old mistake
+    area = P.merge_areas(strip, rect)
+    assert P.choose_cup([pyramid_cup, loose], area)[0] is loose
+    assert P.choose_cup([pyramid_cup], area)[0] is None
+    assert P.merge_areas(None, None) is None
+    assert P.merge_areas(strip, None).shape == (4, 2)

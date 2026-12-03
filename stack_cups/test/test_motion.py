@@ -63,3 +63,20 @@ def test_odom_to_base_inverts_base_to_odom():
     p = np.array([0.3, -0.55])
     pose = (-0.08, 0.005, 0.02)
     assert M.odom_to_base(M.base_to_odom(p, pose), pose) == pytest.approx(p)
+
+
+def test_rotate_about_a_vertical_axis():
+    v = M.rotate_about([0.27, 0.0, 0.0], [0.0, 0.0, 1.0], np.pi / 2)
+    assert v == pytest.approx([0.0, 0.27, 0.0], abs=1e-9)
+    # about -z it turns the other way; the axis component stays
+    v = M.rotate_about([0.27, 0.0, 0.1], [0.0, 0.0, -1.0], np.pi / 2)
+    assert v == pytest.approx([0.0, -0.27, 0.1], abs=1e-9)
+
+
+def test_robust_center_can_drop_a_few_bad_samples():
+    pts = np.array([[0.50, -0.6, 0.8]] * 4 + [[1.50, -0.6, 0.8]])  # one frame 1 m off
+    c, spread, ok = M.robust_center(pts, max_spread=0.03, min_agree=0.6)
+    assert ok and c == pytest.approx([0.50, -0.6, 0.8]) and spread == pytest.approx(0.0)
+    # two cups half and half: no majority, still a failure
+    mixed = np.array([[0.50, -0.6, 0.8]] * 3 + [[0.95, -0.6, 0.8]] * 3)
+    assert not M.robust_center(mixed, max_spread=0.03, min_agree=0.6)[2]

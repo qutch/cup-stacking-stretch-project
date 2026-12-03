@@ -10,16 +10,17 @@ move_to_pose, mode switching, stop/stow, tf2_buffer and joint_state. This layer 
     5 cm, so re-command until the joint is within `tol`. With the sim patches
     (sim/patches) and on the real robot one move is enough. A blocked joint is never
     re-commanded past its target: that shoves whatever blocks it.
-  - drive_by(): move the base an exact distance in navigation mode, steered by /odom.
-    The same code works on the sim and the robot (the unpatched sim's driver cannot do
-    base position moves with translate_mobile_base).
+  - drive_by() / turn_by(): move the base an exact distance or turn it by an exact
+    angle in navigation mode, steered by /odom. The same code works on the sim and the
+    robot (the unpatched sim's driver cannot do base position moves).
   - Safety (roadmap 0.6): a stop from any of
       * Ctrl+C in the node's terminal,
       * ros2 topic pub --once /stack_cups/stop std_msgs/msg/Empty,
       * the robot's runstop button (/is_runstopped),
     sets the base speed to 0 at once, cancels the arm move in progress, calls the
-    driver's /stop_the_robot, and makes every wait raise StopRequested. Base speeds are
-    capped at max_base_speed; joint moves can carry speed limits (max_joint_speed_*);
+    driver's /stop_the_robot, and makes every wait raise StopRequested. Base speeds and
+    turn rates are capped at max_base_speed and max_turn_rate; joint moves can carry
+    speed limits (max_joint_speed_*);
     confirm() pauses before a step when step_confirm is set.
 Parameters: stack_cups/params.py (ROBOT), set per platform in config/*.yaml.
 
@@ -83,6 +84,9 @@ CLOCK_STALL_S = 60.0
 GRIPPER_JOINTS = ("joint_gripper_finger_left", "joint_gripper_finger_right",
                   "gripper_aperture")
 LINEAR_JOINTS = ("joint_lift", "wrist_extension", "joint_arm")
+
+
+WRIST_YAW = "joint_wrist_yaw"
 
 
 class JointBlocked(RuntimeError):
@@ -320,7 +324,8 @@ class CupRobot(hm.HelloNode):
             self.move({j: x for j, x in pose.items() if j not in GRIPPER_JOINTS}, timeout)
             self.move(grip, timeout)
             return
-        goal_pose = pose if grip else self._speed_limited(pose)
+        goal_pose = self.driver_pose(pose if grip else self._speed_limited(pose),
+                                     self.yaw_offset())
         future = self.move_to_pose(goal_pose, blocking=False)
         if future is None:
             raise RuntimeError(f"invalid move (see the move_to_pose error above): {pose}")
@@ -404,10 +409,27 @@ class CupRobot(hm.HelloNode):
         return missed
 
     def joint_pos(self, name):
+        """The joint's position from joint_states; the wrist yaw less wrist_yaw_offset."""
         js = self.joint_state
         if name in js.name:
-            return float(js.position[js.name.index(name)])
+            pos = float(js.position[js.name.index(name)])
+            return pos - self.yaw_offset() if name == WRIST_YAW else pos
         return None
+
+    def yaw_offset(self):
+        return float(self.rcfg.get("wrist_yaw_offset", 0.0))
+
+    @staticmethod
+    def driver_pose(pose, yaw_offset):
+        """A pose in true angles -> what to send the driver: the wrist yaw plus
+        `yaw_offset` (values may be positions or (position, speed, acceleration))."""
+        if not yaw_offset or WRIST_YAW not in pose:
+            return pose
+        out = dict(pose)
+        x = out[WRIST_YAW]
+        out[WRIST_YAW] = ((float(x[0]) + yaw_offset,) + tuple(x[1:]) if isinstance(x, tuple)
+                          else float(x) + yaw_offset)
+        return out
 
     def joint_effort(self, name):
         """The joint's effort from joint_states, or None if not reported (the sim reports
@@ -419,7 +441,7 @@ class CupRobot(hm.HelloNode):
         return None
 
     def close_gripper(self, closed, squeeze, max_effort=0.0, step=0.05, stall_tol=0.01,
-                      effort_rise=0.0, baseline_steps=2):
+                      effort_rise=0.0, baseline_steps=2, min_open=0.0):
         """Close the gripper until it touches something, then squeeze a little (roadmap 1.7).
 
         Closes in `step`s toward `closed` (finger units). Contact is when, after a step:
@@ -431,7 +453,10 @@ class CupRobot(hm.HelloNode):
           crushed it flat and found "nothing". Only the effort shows the touch.
         Effort only where joint_states reports it (not in the sim). Then holds at the
         contact position minus `squeeze`, so the grip force is set by `squeeze`, not by
-        how far `closed` is past the object. Returns (finger position, contact), and
+        how far `closed` is past the object. A touch with the fingers less than `min_open`
+        short of `closed` is the fingertips meeting, not an object: closed on nothing (on
+        the real robot their effort rose past effort_rise at -0.099 of -0.100, and the run
+        reported a cup it did not hold). Returns (finger position, contact), and
         keeps the free-closing effort in self.grip_effort_base (None if not reported)."""
         joint = "joint_gripper_finger_left"
         pos = self.joint_pos(joint)
@@ -455,9 +480,14 @@ class CupRobot(hm.HelloNode):
             log(f"gripper step: commanded {cmd:+.3f}, at {pos:+.3f}, effort "
                 f"{'n/a' if effort is None else f'{effort:+.1f}'}"
                 f"{'' if rise is None else f' ({rise:.1f} from the free close)'}")
-            if (pos - cmd > stall_tol
-                    or (max_effort > 0.0 and effort is not None and abs(effort) > max_effort)
-                    or (effort_rise > 0.0 and rise is not None and rise > effort_rise)):
+            touched = (pos - cmd > stall_tol
+                       or (max_effort > 0.0 and effort is not None and abs(effort) > max_effort)
+                       or (effort_rise > 0.0 and rise is not None and rise > effort_rise))
+            if touched and pos - closed < min_open:
+                log(f"gripper fingers met at {pos:+.3f} (closed is {closed:+.3f}): nothing "
+                    f"between them")
+                return pos, False
+            if touched:
                 hold = max(pos - squeeze, closed)
                 self._move_gripper(joint, hold)
                 log(f"gripper touched something at {pos:+.3f} (commanded {cmd:+.3f}, effort "
@@ -564,6 +594,16 @@ class CupRobot(hm.HelloNode):
         if T is None or lift is None or ext is None:
             return None
         g = T[1]
+        off = self.yaw_offset()
+        if off:
+            # TF shows the gripper at the yaw reading, wrist_yaw_offset away from where it
+            # really is: turn the grasp point back about the wrist yaw axis (the URDF's
+            # joint_wrist_yaw turns about its frame's -z)
+            W = self.lookup(base_frame, "link_wrist_yaw")
+            if W is None:
+                return None
+            axis = W[0] @ np.array([0.0, 0.0, -1.0])
+            g = W[1] + motion.rotate_about(g - W[1], axis, -off)
         return {"h": g[2] - lift, "c": -g[1] - ext, "x": g[0]}
 
     # --------------------------------------------------------------------- base
@@ -578,17 +618,40 @@ class CupRobot(hm.HelloNode):
         (navigation mode, but we stop streaming so Nav2's cmd_vel is the only one)."""
         if mode == self.driver_mode:
             return
+        was_streaming = self.nav_active
         with self._pub_lock:
             self.cmd_v = self.cmd_w = 0.0
             if self.nav_active:
                 self._publish_cmd()  # a last zero before we stop streaming
             self.nav_active = False
         if mode == "position":
+            if was_streaming:
+                self._wait_base_stopped()
             self.switch_to_position_mode()
         else:
             self.switch_to_navigation_mode()
         self.driver_mode = mode
         self.nav_active = mode == "navigation"
+
+    def _wait_base_stopped(self, still_m=0.0005, still_rad=0.001, window_s=0.15, timeout=1.0):
+        """Wait until odometry shows the base standing still. The sim driver only applies
+        cmd_vel to the wheels in navigation mode (in a 30 Hz loop): switched to position
+        mode before it applied our last zero, the wheels kept the last speed, and the base
+        drove on through the arm moves that followed (0.15 m to 0.6 m in the sim).
+        Plain sleeps, not _idle: this also runs while stopping."""
+        t0, history = time.time(), []
+        while time.time() - t0 < timeout:
+            pose, now = self.odom_pose(), time.time()
+            if pose is None:
+                return
+            history.append((now, pose))
+            old = [p for t, p in history if now - t >= window_s]
+            if old and np.hypot(pose[0] - old[-1][0], pose[1] - old[-1][1]) < still_m \
+                    and abs(np.arctan2(np.sin(pose[2] - old[-1][2]),
+                                       np.cos(pose[2] - old[-1][2]))) < still_rad:
+                return
+            time.sleep(0.02)
+        self.get_logger().warn(f"the base was still moving {timeout:.1f} s after stopping it")
 
     def _base_mode(self):
         """Make sure our base commands reach the driver (navigation mode)."""

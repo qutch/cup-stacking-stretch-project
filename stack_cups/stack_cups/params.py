@@ -22,6 +22,10 @@ ROBOT = {
     # Position mode for arm and head moves, navigation mode for base moves (switching
     # as needed, roadmap 1.3b). False = stay in navigation mode for everything.
     "switch_modes": True,
+    # rad: the wrist yaw reading at which the gripper really points straight out (0 when
+    # the wrist is calibrated). Added to every wrist yaw command, taken off every reading,
+    # and the grasp point from TF is turned back by it, so the code works in true angles.
+    "wrist_yaw_offset": 0.0,
     # Joint speed limits passed with every arm/lift/wrist/head move; 0 = driver default.
     # The sim ignores them; on the robot they keep the first runs slow.
     "max_joint_speed_m": 0.0,  # m/s for joint_lift and wrist_extension
@@ -46,6 +50,9 @@ FIND_CUP = {
     "head_tilt": -0.6,
     "grasp": False,
     "show_windows": True,
+    # with show_windows: after the run keep them open until Ctrl+C (false: exit, so a
+    # script can go on with the next step)
+    "hold_windows": True,
     # joint_gripper_finger_left when open, in sim units (the robot's differ, see README):
     # 0.3 puts the fingertips ~12 cm apart, enough for a 9.5 cm rim. 0.5 (~15 cm) hit the
     # box next to the red cylinder in stretch_mujoco's default scene.
@@ -69,7 +76,10 @@ FIND_CUP = {
     # still closed on air (robot only; see CupRobot.close_gripper). A single Solo cup
     # gives way, so the fingers never stop on it; at 0 they crushed it flat. 0 = off.
     "gripper_effort_rise": 0.0,
-    "gripper_step": 0.05,  # finger units per closing step (smaller: a gentler first touch)
+    "gripper_step": 0.05,
+    # finger units: a touch less than this short of gripper_closed is the fingertips
+    # meeting, not a cup (closed on nothing)
+    "grasp_min_open": 0.05,  # finger units per closing step (smaller: a gentler first touch)
     # m, lift to check the cup comes along. Must be more than the grasp point's distance
     # below the cup's top (half a 12 cm cup at center grasps), so the fingers clear a
     # cup that stayed on the table and close on nothing.
@@ -90,6 +100,9 @@ FIND_CUP = {
     "red_min_area": 100,  # px, smaller red blobs are noise
     # Skip red cups standing inside the taped stacking area (already placed)
     "ignore_taped": True,
+    # m out from the base on the arm side (base_link -y): farther cups are out of the
+    # arm's reach (across the table, on another table) and not picked
+    "cup_max_out": 1.2,
     "tape_hue_min": 95,  # tape colour (HSV); the sim's tape is blue
     "tape_hue_max": 130,
     "tape_sat_min": 120,
@@ -168,4 +181,70 @@ FIND_CUP = {
     "yaw_check_tol": 0.010,  # m, grasp point must end this close to the cup's x
 }
 
-ALL = {**ROBOT, **CUP, **FIND_CUP}
+# carry_to_stack (roadmap task 2). It also reads CUP, and FIND_CUP's base-move (v_*, decel,
+# drive_tol, align_tol, max_drives), turning (w_max, w_min), measuring (settle_s,
+# sample_dt, samples, max_spread), tape colour (tape_*), nav_timeout and gripper_closed
+# values. Names here must not repeat FIND_CUP's: all parameters share one namespace.
+CARRY = {
+    # phases to run: all, or a list of localize,navigate,find_tape,square,align
+    "carry_steps": "all",
+    # --- named poses in the map frame, [x, y, yaw] (roadmap 2.2). The sim map's origin
+    # (stack_cups/maps/sim_task_room) is where the robot starts in the task scene.
+    "start_pose": [0.0, 0.0, 0.0],  # where the robot was when its driver started (odom's origin)
+    "loose_cups_pose": [0.2, 0.0, 0.0],  # next to the loose cups (for task 1.3)
+    "stacking_pose": [0.75, 0.0, 0.0],  # next to the stacking area, arm side to the table
+    "poses_checked": True,  # false: the poses are not measured on this map, so never navigate
+    # --- Nav2's outline while carrying (roadmap 2.4): the base plus the arm and the cup
+    "robot_radius": 0.22,  # m, the base (the starter's Nav2 robot_radius, arm stowed)
+    "carry_margin": 0.05,  # m, room around the cup
+    # --- the cup in the gripper (roadmap 2.5), in gripper_closed's finger units
+    "require_cup": True,  # start only with a cup in the gripper, and watch the grip
+    "held_min": 0.05,  # fingers stopped at least this far open of gripper_closed = a cup
+    "grip_tol": 0.05,  # fingers opening more than this from where they held it = let go
+    # --- finding the tape (roadmap 2.1) and parking at it (2.6)
+    "tape_head_pan": -1.2,  # rad, where to look first from stacking_pose (then the head
+    "tape_head_tilt": -0.7,  # follows the tape)
+    # rad, more head pans to try in order when the tape is not in view at tape_head_pan:
+    # ahead and behind along the table (e.g. starting from task 1's spot when the cups
+    # and the tape are on one table). Empty = look once.
+    "tape_search_pans": [-0.8, -0.4, -1.6, -2.0, -2.4],
+    # m, the tape measured while stopped counts only if every sample's center is this
+    # close to their median (the cup's max_spread is 1 cm: the real camera's samples of
+    # the tape at ~0.9 m spread 1.5 cm)
+    "tape_max_spread": 0.01,
+    "tape_square_tol": 0.02,  # rad, base parallel to the tape's edge within this
+    "tape_square_tries": 5,  # turns to get there (sim: short turns end 1-3 deg off)
+    "w_decel": 0.5,  # rad/s^2, how hard turns slow down near the target heading
+    # Arm extension that should reach the tape's center from where the robot parks (m).
+    # Nav2 stops up to ~25 cm off, so if the extension needed is more than reach_tol from
+    # reach_target, the base sidesteps (turn 90 deg, drive, turn back) to fix it first.
+    "reach_target": 0.31,
+    "reach_tol": 0.12,
+    "max_reach": 0.5,  # m, most arm extension the tape's center may need in the end
+}
+
+
+PLACE_CUP = {
+    # place_cup: the robot is already at the stacking area holding an upright cup
+    "place_head_pan": -1.57,
+    "place_head_tilt": -0.6,
+    "stack_base_cups": 2,  # cups in the bottom row: 2 = 2-1 (3 cups), 3 = 3-2-1 (6 cups)
+    "stack_gap": 0.01,  # m between neighboring cup rims in the base row
+    "stack_area_margin": 0.01,  # m clearance from the tape boundary
+    # m, center error for detecting a previously placed cup. Neighboring spots are a rim
+    # plus stack_gap apart (0.105 m), so a cup this close leaves no room for another. Real
+    # robot: a placed cup was seen 4.4 cm from its spot after the base moved, its spot was
+    # taken as free (0.04), and the next cup was nearly put on top of it.
+    "stack_spot_xy_tol": 0.06,
+    "stack_spot_z_tol": 0.05,  # m, center-height error for detecting its row
+    # depth points standing on a spot (a cup-sized cylinder on it) that mean something is
+    # already there, even when it is not seen as a red cup
+    "stack_spot_min_points": 40,
+    "stack_approach_clearance": 0.02,  # m above contact while extending/retracting
+    "stack_flip_lift": 0.95,  # m, lift before turning the held cup upside down
+    # false: the cup is already held rim down (picked up standing rim down), so skip
+    # the flip (an upright cup flipped by the wrist roll slipped out in the sim)
+    "place_flip": True,
+}
+
+ALL = {**ROBOT, **CUP, **FIND_CUP, **CARRY, **PLACE_CUP}
