@@ -365,6 +365,25 @@ def tape_area(depth, K_depth, img, K_color, T_base, T_cd, opts=None, min_pts=30)
     return area
 
 
+def tape_rectangle(img, depth, K_color, K_depth, T_base, T_cd, opts=None):
+    """The rectangle fitted to the tape (tape.locate_tape, as carry_to_stack and place_cup
+    find it) as 4x2 float32 base_link xy, or None when it is not found."""
+    from stack_cups import tape as TP  # tape.py imports this module
+    found = TP.locate_tape(img, depth, K_color, K_depth, T_base, T_cd, colour=opts)
+    if "tape" not in found:
+        return None
+    return np.asarray(found["corners"], dtype=np.float32).reshape(-1, 2)
+
+
+def merge_areas(*areas):
+    """The convex hull of all given polygons (Nx2 xy; None skipped), or None."""
+    pts = [np.asarray(a, dtype=np.float32).reshape(-1, 2) for a in areas
+           if a is not None and len(a)]
+    if not pts:
+        return None
+    return cv2.convexHull(np.vstack(pts)).reshape(-1, 2)
+
+
 def in_area(xy, area):
     return area is not None and cv2.pointPolygonTest(
         area.reshape(-1, 1, 2), (float(xy[0]), float(xy[1])), False) >= 0
@@ -456,8 +475,14 @@ def measure_cup(img, depth, K_color, K_depth, T_base, T_cd, full=True, target=No
         out["why"] = (f"no red blob in the image ({red} red pixels)" if red <= o.get(
             "min_area", MIN_AREA) else f"red pixels ({red}) but too few depth points on them")
         return out
-    area = (tape_area(depth, K_depth, img, K_color, T_base, T_cd, o.get("tape"))
-            if o.get("ignore_taped", True) else None)
+    area = None
+    if o.get("ignore_taped", True):
+        # The widest flat blue patch and the rectangle fitted to the tape, together: with
+        # cups standing on the tape the patch can be only part of it, and a cup in the
+        # pyramid was then taken for a loose one and picked (real robot)
+        area = merge_areas(
+            tape_area(depth, K_depth, img, K_color, T_base, T_cd, o.get("tape")),
+            tape_rectangle(img, depth, K_color, K_depth, T_base, T_cd, o.get("tape")))
     chosen, why = choose_cup(cups, area, target, o.get("track_radius", 0.08),
                              o.get("max_out"))
     out["tape_area"] = area

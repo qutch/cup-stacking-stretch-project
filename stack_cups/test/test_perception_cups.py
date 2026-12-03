@@ -172,3 +172,19 @@ def test_cups_out_of_reach_are_not_picked():
     cup, why = P.choose_cup([far], max_out=1.2)
     assert cup is None and "within reach" in why
     assert P.choose_cup([far])[0] is far  # no limit given: as before
+
+
+def test_a_cup_in_the_tape_rectangle_is_not_loose():
+    # the flat blue patch was only the tape's near strip; the fitted rectangle is all of it
+    strip = np.array([[-0.35, -0.49], [0.21, -0.49], [0.21, -0.53], [-0.35, -0.53]],
+                     np.float32)
+    rect = np.array([[-0.36, -0.50], [-0.35, -0.95], [0.22, -0.94], [0.21, -0.49]],
+                    np.float32)
+    pyramid_cup = {"cup": np.array([-0.12, -0.72, 0.79])}
+    loose = {"cup": np.array([0.6, -0.65, 0.79])}
+    assert P.choose_cup([pyramid_cup], strip)[0] is pyramid_cup  # the old mistake
+    area = P.merge_areas(strip, rect)
+    assert P.choose_cup([pyramid_cup, loose], area)[0] is loose
+    assert P.choose_cup([pyramid_cup], area)[0] is None
+    assert P.merge_areas(None, None) is None
+    assert P.merge_areas(strip, None).shape == (4, 2)
