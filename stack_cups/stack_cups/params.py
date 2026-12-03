@@ -225,7 +225,11 @@ PLACE_CUP = {
     "stack_base_cups": 2,  # cups in the bottom row: 2 = 2-1 (3 cups), 3 = 3-2-1 (6 cups)
     "stack_gap": 0.01,  # m between neighboring cup rims in the base row
     "stack_area_margin": 0.01,  # m clearance from the tape boundary
-    "stack_spot_xy_tol": 0.04,  # m, center error for detecting a previously placed cup
+    # m, center error for detecting a previously placed cup. Neighboring spots are a rim
+    # plus stack_gap apart (0.105 m), so a cup this close leaves no room for another. Real
+    # robot: a placed cup was seen 4.4 cm from its spot after the base moved, its spot was
+    # taken as free (0.04), and the next cup was nearly put on top of it.
+    "stack_spot_xy_tol": 0.06,
     "stack_spot_z_tol": 0.05,  # m, center-height error for detecting its row
     "stack_approach_clearance": 0.02,  # m above contact while extending/retracting
     "stack_flip_lift": 0.95,  # m, lift before turning the held cup upside down

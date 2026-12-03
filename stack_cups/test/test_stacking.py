@@ -53,3 +53,22 @@ def test_two_base_cups_make_a_2_1_pyramid():
     assert slots[2]["contact_z"] == pytest.approx(0.74 + 0.12)  # on their upturned bases
     assert S.fits_tape(0.22, 0.12, 0.095, 0.01, 0.01, base=2)
     assert not S.fits_tape(0.22, 0.12, 0.095, 0.01, 0.01, base=3)
+
+
+def test_placed_cup_a_few_cm_off_still_takes_its_spot():
+    # real robot: cup 1 seen 4.4 cm off spot 1 (toward the robot) after the base moved
+    slots = S.pyramid_slots([-0.07, -0.72], [1.0, 0.0], 0.73, 0.12, 0.095, gap=0.01, base=2)
+    cup1 = [-0.126, -0.676, 0.795]
+    assert S.occupied_slots(slots, [cup1], 0.06, 0.05) == {0}
+    assert S.next_slot(slots, [cup1], 0.06, 0.05)["index"] == 1
+    # a cup between the two base spots belongs to one of them, not to the top spot
+    assert S.occupied_slots(slots, [[-0.07, -0.72, 0.79]], 0.06, 0.05) in ({0}, {1})
+
+
+def test_retracted_lowering_clears_the_table():
+    # base row: the held cup comes down to 2 cm above the table top
+    assert S.retracted_lowering_clears(0.73, 0.02, 0.73)
+    # top row: on the base cups, well above the table
+    assert S.retracted_lowering_clears(0.85, 0.02, 0.73)
+    # no approach clearance: the cup would come down to the table, the edge matters
+    assert not S.retracted_lowering_clears(0.73, 0.0, 0.73)

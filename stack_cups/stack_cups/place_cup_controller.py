@@ -194,6 +194,17 @@ class PlaceCup(CupRobot):
         points = P.to_base(P.backproject(snap["depth"], snap["K_depth"], step=2),
                            *snap["T_base"])
         edge = P.table_edge_distance(points, spot[0], 0.30, table_top + 0.02)
+        # plan_reach's table-edge rule is find_cup's: it lowers the open gripper to grasp
+        # height while retracted. Here the retracted arm only comes down until the held cup
+        # is stack_approach_clearance above its contact height, so it cannot come down on
+        # the table's edge. (Real robot: parked closer for the second cup, position 2 was
+        # refused with the edge 0.45 m out and the retracted gripper reaching 0.44 m.)
+        if edge is not None and S.retracted_lowering_clears(
+                slot["contact_z"], self.cfg["stack_approach_clearance"], table_top):
+            self.log(f"[PLACE] table edge {edge:.2f} m out: not a limit, the held cup stays "
+                     f"{slot['contact_z'] + self.cfg['stack_approach_clearance'] - table_top:.2f}"
+                     f" m above the table top while the arm is retracted")
+            edge = None
         reach_target = np.array([spot[0], spot[1], target_grasp_z])
         plan, why = P.plan_reach(reach_target, self.cfg["cup_rim_diameter"] / 2.0,
                                  table_top, edge, offsets)

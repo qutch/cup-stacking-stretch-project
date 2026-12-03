@@ -132,7 +132,7 @@
     stack_base_cups: 2         # 2-1 pyramid: two on the table, one on top
     stack_gap: 0.01
     stack_area_margin: 0.01
-    stack_spot_xy_tol: 0.04
+    stack_spot_xy_tol: 0.06       # a placed cup was seen 4.4 cm off its spot
     stack_spot_z_tol: 0.05
     stack_approach_clearance: 0.02
     stack_flip_lift: 0.95

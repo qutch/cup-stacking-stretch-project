@@ -85,6 +85,14 @@ def next_slot(slots, cups, xy_tol, z_tol):
     return next((slot for slot in slots if slot["index"] not in occupied), None)
 
 
+def retracted_lowering_clears(contact_z, approach_clearance, table_top, margin=0.01):
+    """Whether the held cup stays above the table top while the retracted arm comes down
+    to the approach height (the held cup's lower end `approach_clearance` above
+    `contact_z`, the fingers higher still). Then nothing comes down onto the table, and the
+    table edge does not have to be clear of the retracted gripper."""
+    return contact_z + approach_clearance >= table_top + margin
+
+
 def fits_tape(long_extent, short_extent, rim_diameter, gap, margin, base=3):
     """Whether the complete base row (`base` cups) and one cup width fit inside the taped
     rectangle."""
