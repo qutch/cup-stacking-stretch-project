@@ -63,7 +63,9 @@ def _sim(context):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         sim_scene.write_scene(path, LaunchConfiguration("cups").perform(context),
                               int(seed) if seed else None,
-                              cup_params(LaunchConfiguration("config").perform(context)))
+                              cup_params(LaunchConfiguration("config").perform(context)),
+                              LaunchConfiguration("face_down").perform(context).lower()
+                              in ("true", "1"))
         args["scene_xml"] = path
     elif scene != "default":
         args["scene_xml"] = scene  # a path to your own MJCF scene
@@ -78,7 +80,10 @@ def generate_launch_description():
         [DeclareLaunchArgument("scene", default_value="task",
                                description="task, default, or a path to an MJCF scene"),
          DeclareLaunchArgument("cups", default_value="upright",
-                               choices=["upright", "pyramid", "single", "touching", "mixed"]),
+                               choices=["upright", "pyramid", "single", "touching", "mixed",
+                                        "stack"]),
+         DeclareLaunchArgument("face_down", default_value="false",
+                               description="loose cups stand rim down (as on the robot)"),
          DeclareLaunchArgument("seed", default_value="",
                                description="random loose-cup layout; empty = fixed layout"),
          DeclareLaunchArgument("config", default_value="sim",

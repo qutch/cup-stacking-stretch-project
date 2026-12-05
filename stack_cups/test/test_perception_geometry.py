@@ -208,6 +208,40 @@ def test_table_edge_line_finds_the_angle_to_turn(deg):
     assert e["top"] == pytest.approx(0.75, abs=0.005)
 
 
+@pytest.mark.parametrize("shadow,noise", [((-0.13, 0.0), 0.0), ((-0.25, 0.0), 0.0),
+                                          ((-0.19, -0.01), 0.0), ((-0.25, 0.0), 0.004)])
+def test_table_edge_line_at_the_table_end_with_the_arm_raised(shadow, noise):
+    # At the tape (sim: right after a placement) the robot is near the table's end: the
+    # near edge (0.56 m) is seen only for x > -0.30, where the bottom of the camera's view
+    # crosses it; for x < -0.30 the nearest table points are that view boundary, a
+    # diagonal receding to 1.2 m. The raised arm (lift 0.95) hides the edge in `shadow`,
+    # where the nearest table points are 0.3-0.5 m farther. The edge is still a minority
+    # of slices away from the view boundary and the shadow: it failed (returned None).
+    rng = np.random.default_rng(4)
+    x, v = rng.uniform(-0.6, 0.31, 20000), rng.uniform(0.0, 0.7, 20000)
+    y = 0.56 + v + rng.normal(0.0, noise, len(v))  # noise: depth noise (real camera)
+    seen = y > 0.60 - 3.0 * (x + 0.30)  # the view's lower boundary, steep in x
+    hidden = (x > shadow[0]) & (x < shadow[1]) & (y < 0.90 + 0.5 * (x - shadow[0]))
+    # beside the shadow the arm hides the edge's first 2 cm (sim, lift 0.95)
+    hidden |= (x > shadow[0] - 0.06) & (x <= shadow[0]) & (y < 0.58)
+    keep = seen & ~hidden
+    pts = np.column_stack([x[keep], -y[keep], np.full(np.count_nonzero(keep), 0.743)])
+    e = P.table_edge_line(pts)
+    assert e is not None
+    assert abs(e["angle"]) < math.radians(0.5)
+    assert e["distance"] == pytest.approx(0.56, abs=0.01)
+
+
+def test_table_edge_line_noisy_edge():
+    # real depth: the edge reads with a few mm of noise; still found, square within 1 deg
+    rng = np.random.default_rng(5)
+    x, v = rng.uniform(-0.6, 0.6, 8000), rng.uniform(0.0, 0.4, 8000)
+    y = 0.5 + v + rng.normal(0.0, 0.006, len(v))
+    e = P.table_edge_line(np.column_stack([x, -y, np.full_like(x, 0.75)]))
+    assert e is not None and abs(e["angle"]) < math.radians(1.0)
+    assert e["distance"] == pytest.approx(0.5, abs=0.015)
+
+
 def test_table_edge_line_ignores_the_arm_sticking_out():
     rng = np.random.default_rng(3)
     x, v = rng.uniform(-0.6, 0.6, 6000), rng.uniform(0.0, 0.4, 6000)

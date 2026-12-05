@@ -41,7 +41,6 @@ robot's runstop button. With step_confirm, each step waits for Enter or /stack_c
 """
 
 import math
-import sys
 import time
 
 import cv2
@@ -53,7 +52,7 @@ from stack_cups import params
 from stack_cups import perception as P
 from stack_cups.align import align_arm, odom_note
 from stack_cups.head_camera import HeadCamera
-from stack_cups.robot import CupRobot, JointBlocked, StopRequested
+from stack_cups.robot import CupRobot, JointBlocked, StopRequested, exit_process
 
 BASE_FRAME = "base_link"
 GRASP_FRAME = "link_grasp_center"
@@ -697,9 +696,8 @@ def main():
             else:
                 node.safe_stop()  # ROS is still up here (see CupRobot.start)
         cv2.destroyAllWindows()
-        rclpy.try_shutdown()
     # exit code for scripts: 0 only when every requested step finished
-    sys.exit(0 if node.phase == "DONE" else 1)
+    exit_process(0 if node.phase == "DONE" else 1)
 
 
 if __name__ == "__main__":

@@ -181,12 +181,13 @@ def table_edge_distance(points_base, x_center, half_width, z_max, side=-1):
 
 
 def table_edge_line(points_base, side=-1, z_range=(0.4, 1.2), bin_x=0.02, x_half=0.6,
-                    min_bins=6):
+                    min_bins=6, max_slope=0.7):
     """The table's near edge on the arm side (base_link -y when side=-1), from depth
     (roadmap 1.3b). The table top is the most common height in z_range; for every
     bin_x slice along x, the edge is the nearest table-top point; a line is fitted to
-    those, dropping outliers. Returns {"angle": rad to turn the base (counterclockwise
-    +) to be square with the edge, "distance": edge distance from the base center at
+    those that the most slices agree with, at most max_slope (35 deg) off x. Returns
+    {"angle": rad to turn the base (counterclockwise +) to be square with the edge,
+    "distance": edge distance from the base center at
     x=0, "top": table top height, "bins": slices used}, or None."""
     p = np.asarray(points_base)
     sel = ((p[:, 1] * side) > 0.22) & (p[:, 2] > z_range[0]) & (p[:, 2] < z_range[1])
@@ -210,14 +211,36 @@ def table_edge_line(points_base, side=-1, z_range=(0.4, 1.2), bin_x=0.02, x_half
     if len(xs) < min_bins:
         return None
     xs, es = np.array(xs), np.array(es)
-    # start from the slices near the median edge distance: a few slices can see
-    # something nearer at table height (the robot's own arm sticking out, a cup)
-    keep = np.abs(es - np.median(es)) < 0.03
-    for _ in range(3):
-        if np.count_nonzero(keep) < min_bins:
-            return None
-        a, b = np.polyfit(xs[keep], es[keep], 1)
-        keep = np.abs(es - (a * xs + b)) < 0.015
+    # The line through a pair of slices that fits the slices best, not the slices near
+    # the median: at the tape (the table's end) the near edge is seen only in part of the
+    # view, the other slices end at the bottom of the view (a steep diagonal), and the
+    # raised arm hides the edge in more (sim: no edge found right after a placement).
+    # Something hiding the edge only ever makes a slice read it farther, so the cost
+    # (MSAC: squared distance from the line, capped at 1) scales a slice nearer than the
+    # line by near_tol and one farther by tol: with one scale, a line tilted 2 deg through
+    # the edge and three slices beside the arm's shadow (1.5 cm far) beat the edge (sim).
+    # A few slices can see something nearer at table height (the robot's own arm sticking
+    # out, a cup), but too few for a line. Lines steeper than max_slope are no table
+    # edge the base could square up to (the view boundary is ~70 deg).
+    tol, near_tol = 0.01, 0.005
+    best, line = np.inf, None
+    for i in range(len(xs)):
+        for j in range(i + 1, len(xs)):
+            a = (es[j] - es[i]) / (xs[j] - xs[i])
+            if abs(a) > max_slope:
+                continue
+            r = es - es[i] - a * (xs - xs[i])
+            cost = float(np.sum(np.minimum((r / np.where(r < 0, near_tol, tol)) ** 2, 1.0)))
+            if cost < best:
+                best, line = cost, (a, es[i] - a * xs[i])
+    if line is None:
+        return None
+    # refit on the slices close to it: within 7.5 mm when enough are (exact depth), else
+    # within 1.5 cm (noisy depth)
+    res = np.abs(es - (line[0] * xs + line[1]))
+    keep = res < 0.0075
+    if np.count_nonzero(keep) < min_bins:
+        keep = res < 0.015
     if np.count_nonzero(keep) < min_bins:
         return None
     a, b = np.polyfit(xs[keep], es[keep], 1)

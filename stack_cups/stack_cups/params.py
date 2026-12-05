@@ -241,6 +241,7 @@ PLACE_CUP = {
     # already there, even when it is not seen as a red cup
     "stack_spot_min_points": 40,
     "stack_approach_clearance": 0.02,  # m above contact while extending/retracting
+    "stack_release_drop": 0.015,  # m above contact where the held cup is let go
     "stack_flip_lift": 0.95,  # m, lift before turning the held cup upside down
     # false: the cup is already held rim down (picked up standing rim down), so skip
     # the flip (an upright cup flipped by the wrist roll slipped out in the sim)

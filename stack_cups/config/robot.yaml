@@ -138,5 +138,6 @@
     stack_spot_z_tol: 0.05
     stack_spot_min_points: 40
     stack_approach_clearance: 0.02
+    stack_release_drop: 0.015     # the held cup slips down in the fingers: let go above contact
     stack_flip_lift: 0.95
     place_flip: true

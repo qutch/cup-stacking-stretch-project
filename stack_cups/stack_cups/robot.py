@@ -37,6 +37,7 @@ Usage (no rclpy.init(): HelloNode.main does it and starts its own spin thread):
     robot.drive_by(0.1, v_max=0.15, v_min=0.06, decel=0.1)
 """
 
+import os
 import sys
 import threading
 import time
@@ -56,6 +57,20 @@ from std_msgs.msg import Bool, Empty
 
 from stack_cups import motion, params
 from stack_cups.perception import quat_to_mat
+
+
+def exit_process(code):
+    """Shut ROS down and end the process with exit `code`, skipping Python's own shutdown.
+
+    HelloNode spins in a daemon thread that can still be inside the C++ executor while
+    Python finalizes; that sometimes aborts the process ("terminate called without an
+    active exception", exit code -6) after a run that succeeded, and a script running the
+    steps one after another then stops as if the step had failed (seen in the sim)."""
+    rclpy.try_shutdown()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+
 
 CMD_VEL_TOPIC = "/stretch/cmd_vel"
 STOP_TOPIC = "/stack_cups/stop"
