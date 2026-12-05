@@ -31,7 +31,6 @@ robot's runstop button. With step_confirm, each step waits for /stack_cups/conti
 """
 
 import math
-import sys
 import time
 
 import numpy as np
@@ -44,7 +43,7 @@ from stack_cups import tape as TP
 from stack_cups.align import align_arm, odom_note
 from stack_cups.head_camera import HeadCamera
 from stack_cups.nav import Nav2
-from stack_cups.robot import CupRobot, StopRequested
+from stack_cups.robot import CupRobot, StopRequested, exit_process
 
 BASE_FRAME = "base_link"
 GRASP_FRAME = "link_grasp_center"
@@ -470,8 +469,7 @@ def main():
     finally:
         if hasattr(node, "cmd_vel_pub"):
             node.drive(0.0)
-        rclpy.try_shutdown()
-    sys.exit(0 if done else 1)
+    exit_process(0 if done else 1)
 
 
 if __name__ == "__main__":

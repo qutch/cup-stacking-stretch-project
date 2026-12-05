@@ -6,6 +6,7 @@ red cups standing upright, and blue tape marking the stacking area.
     ros2 launch stack_cups sim.launch.py cups:=single          # one loose cup (grasp tests)
     ros2 launch stack_cups sim.launch.py cups:=touching        # two loose cups rim to rim
     ros2 launch stack_cups sim.launch.py cups:=mixed           # 3 loose, 3 placed in the tape
+    ros2 launch stack_cups sim.launch.py cups:=far             # 3 rim down, 2 at the far end
     ros2 launch stack_cups sim.launch.py seed:=4               # random loose-cup layout
     ros2 launch stack_cups sim.launch.py scene:=default        # stretch_mujoco's own scene
     ros2 launch stack_cups sim.launch.py use_mujoco_viewer:=false   # faster, no window
@@ -63,7 +64,9 @@ def _sim(context):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         sim_scene.write_scene(path, LaunchConfiguration("cups").perform(context),
                               int(seed) if seed else None,
-                              cup_params(LaunchConfiguration("config").perform(context)))
+                              cup_params(LaunchConfiguration("config").perform(context)),
+                              LaunchConfiguration("face_down").perform(context).lower()
+                              in ("true", "1"))
         args["scene_xml"] = path
     elif scene != "default":
         args["scene_xml"] = scene  # a path to your own MJCF scene
@@ -78,7 +81,10 @@ def generate_launch_description():
         [DeclareLaunchArgument("scene", default_value="task",
                                description="task, default, or a path to an MJCF scene"),
          DeclareLaunchArgument("cups", default_value="upright",
-                               choices=["upright", "pyramid", "single", "touching", "mixed"]),
+                               choices=["upright", "pyramid", "single", "touching", "mixed",
+                                        "stack", "far"]),
+         DeclareLaunchArgument("face_down", default_value="false",
+                               description="loose cups stand rim down (as on the robot)"),
          DeclareLaunchArgument("seed", default_value="",
                                description="random loose-cup layout; empty = fixed layout"),
          DeclareLaunchArgument("config", default_value="sim",

@@ -133,7 +133,9 @@ With `grasp:=true` it ends `[DONE] carrying the cup` in the task scene. It picks
 closest loose cup, skips red cups inside the tape, splits cups that touch, and then keeps
 to the same cup (roadmap 1.1). Test scenes: `sim.launch.py cups:=single` (one cup),
 `cups:=touching` (two cups rim to rim), `cups:=mixed` (three loose, three placed in the
-tape), `cups:=pyramid` (all placed: find_cup fails with "all ... inside the tape").
+tape), `cups:=pyramid` (all placed: find_cup fails with "all ... inside the tape"),
+`cups:=far` (3 cups rim down, two at the table's far end: from the tape after a placement,
+find_cup has to search 1.2-1.5 m along the table; `sim/run_stack_loop.sh --scene far`).
 
 Main parameters. `grasp`, `steps`, `step_confirm` and `show_windows` can be given to
 `find_cup.launch.py` as `name:=value`; `ros2 run stack_cups find_cup --ros-args -p name:=value`
@@ -174,6 +176,30 @@ For a real robot use `config:=robot`; `step_confirm` is enabled there. Before tr
 flip with a cup, run `python3 sim/check_robot_layer.py` and confirm `RESULT PASS wrist roll
 flip`. The sim/real wrist limits and cup retention during a flip still need hands-on
 verification. Each invocation places at most one cup.
+
+### The 2-1 pyramid, cups rim down (the demo)
+
+Cups start rim down, so `place_flip:=false` skips the flip. Per cup: `find_cup` picks up
+the closest loose cup, `carry_to_stack` parks at the tape, `place_cup` puts it in the next
+position. In the sim, `cups:=stack` has the demo's 3 cups rim down on the near side of the
+table (`face_down:=true` stands the loose cups of the other scenes rim down too):
+
+```bash
+export MUJOCO_GL=osmesa      # in a VM: without it the sim's depth is broken
+ros2 launch stack_cups sim.launch.py cups:=stack use_mujoco_viewer:=false
+CFG=$(ros2 pkg prefix --share stack_cups)/config/sim.yaml
+# then three times:
+ros2 run stack_cups find_cup --ros-args --params-file $CFG -p show_windows:=false -p grasp:=true
+ros2 run stack_cups carry_to_stack --ros-args --params-file $CFG -p carry_steps:=find_tape,square,align
+ros2 run stack_cups place_cup --ros-args --params-file $CFG -p place_flip:=false
+```
+
+After letting go, `place_cup` raises the open fingers above the cup's top before pulling the
+arm in: with the wrist turned to reach a base position, a fingertip caught the cup and
+dragged it off the table. It lets go `stack_release_drop` (1.5 cm) above contact: the cup
+slips down in the gently closed fingers, and lowering it all the way pushed its rim into the
+table and tipped it over. The top cup is checked in depth as well as by its red: the red
+detection sees it and the two cups under it as one blob.
 
 ## Stopping and running step by step
 

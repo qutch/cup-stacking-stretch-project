@@ -80,6 +80,14 @@ def test_fixed_layout_cups_are_on_the_table_and_off_the_tape():
         assert t["near_y"] - t["depth"] < y < t["near_y"]
 
 
+def test_far_scene_puts_two_cups_at_the_far_end_from_the_tape():
+    # where the robot stands to place: its arm in line with the tape's center
+    at_tape = (S.TAPE["x0"] + S.TAPE["x1"]) / 2
+    near, *far = S.FAR_CUPS
+    assert near == S.SINGLE_CUP  # the first find is the usual one, beside the start
+    assert len(far) == 2 and all(at_tape - x > 1.2 for x, _ in far)
+
+
 mujoco = pytest.importorskip("mujoco")
 pytest.importorskip("stretch_mujoco")
 
@@ -124,7 +132,8 @@ def test_single_scene_has_one_loose_cup():
 
 
 @pytest.mark.parametrize("cups,n", [("upright", 6), ("pyramid", 6), ("single", 1),
-                                    ("touching", 2), ("mixed", 6)])
+                                    ("touching", 2), ("mixed", 6), ("stack", 3),
+                                    ("far", 3)])
 def test_cups_stay_put(cups, n):
     rows = S.check(S.build_spec(cups).compile(), seconds=2.0)
     assert len(rows) == n

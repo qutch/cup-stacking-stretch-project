@@ -54,7 +54,15 @@ def align_arm(robot, measure, offs, cfg, key="cup", why_lost=None):
             log(f"[ALIGN] aligned after {drives} drives")
             return offs
         if use_yaw and abs(dx) < good_enough:
-            return _align_wrist(robot, measure, dx, cfg, key)
+            # good_enough assumes a straight wrist. Already turned (e.g. left there by an
+            # earlier run), it may not cover dx: drive instead (real robot: 3.8 cm from
+            # yaw +0.169 failed every run without moving the base)
+            yaw0 = robot.joint_pos("joint_wrist_yaw")
+            if yaw0 is None or M.yaw_for_offset(dx, cfg["arm_len"], cfg["max_yaw"],
+                                                cfg["yaw_sign"], yaw0) is not None:
+                return _align_wrist(robot, measure, dx, cfg, key)
+            log(f"[ALIGN] the wrist at yaw {yaw0:+.3f} cannot cover {dx * 100:+.1f} cm: "
+                f"driving the base instead")
         if drives == max_drives:
             break
         moved = robot.drive_by(dx, v_max=cfg["v_max"], v_min=cfg["v_min"],

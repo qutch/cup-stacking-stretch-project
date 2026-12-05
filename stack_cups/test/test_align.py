@@ -62,3 +62,23 @@ def test_gives_up_after_three_turns():
     arm = FakeArm(0.03, noise=[0.015] * 3 + [-0.015] * 3 + [0.015] * 3)
     with pytest.raises(RuntimeError, match="after 3 turns"):
         align._align_wrist(arm, arm.measure, 0.03, CFG, "tape")
+
+
+class FakeBase(FakeArm):
+    """FakeArm plus a base that drives the target along x exactly as asked."""
+
+    def drive_by(self, dx, **kw):
+        self.target_x -= dx
+        return dx
+
+
+def test_drives_when_the_turned_wrist_cannot_cover_the_offset():
+    # real robot: wrist left at yaw +0.169 by an earlier run, spot 3.8 cm further along
+    cfg = dict(CFG, use_wrist_yaw=True, align_tol=0.008, max_drives=3, v_max=0.05,
+               v_min=0.01, decel=0.05, drive_tol=0.005)
+    arm = FakeBase(0.0, [0.0] * 10)
+    arm.yaw = 0.169
+    arm.target_x = ARM_LEN * math.sin(0.169) + 0.038
+    measure = lambda: dict(arm.measure(), spread=0.0)  # noqa: E731
+    offs = align.align_arm(arm, measure, arm.arm_offsets(), cfg, key="tape")
+    assert abs(arm.target_x - offs["x"]) < 0.01
