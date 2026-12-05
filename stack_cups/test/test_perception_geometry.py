@@ -251,3 +251,64 @@ def test_table_edge_line_ignores_the_arm_sticking_out():
     e = P.table_edge_line(np.vstack([table, arm]))
     assert e is not None and abs(e["angle"]) < math.radians(0.5)
     assert e["distance"] == pytest.approx(0.55, abs=0.01)
+
+
+ROBOT_OFFS = {"h": 0.095, "c": 0.412, "x": -0.021}  # stretch-re2-2204, wrist straight
+
+
+def test_approach_drives_closer_for_a_cup_just_out_of_reach():
+    # real robot: cup 0.914 m out, 2.5 cm reach past its center, edge 0.538 m away
+    dist, why = P.approach_distance(-0.914, ROBOT_OFFS, 0.538, 0.48, past=0.025)
+    assert why is None
+    need = 0.914 + 0.025 - 0.412
+    assert dist == pytest.approx(need - 0.48)  # leaves 2 cm of the 0.50 m arm spare
+    assert 0.538 - dist >= 0.48
+
+
+def test_approach_does_nothing_when_the_cup_is_in_reach():
+    assert P.approach_distance(-0.85, ROBOT_OFFS, 0.538, 0.48, past=0.025) == (0.0, None)
+
+
+def test_approach_drives_only_as_far_as_the_edge_allows():
+    # 0.52 m needed: 4 cm wanted, but the edge at 0.51 m leaves 3 cm (enough for 0.50 m)
+    dist, why = P.approach_distance(-0.932, ROBOT_OFFS, 0.51, 0.48)
+    assert why is None and dist == pytest.approx(0.03)
+
+
+def test_approach_refuses_when_the_table_edge_leaves_no_room():
+    dist, why = P.approach_distance(-1.0, ROBOT_OFFS, 0.50, 0.48)
+    assert dist is None and "table edge 0.50 m" in why
+    dist, why = P.approach_distance(-1.0, ROBOT_OFFS, None, 0.48)
+    assert dist is None and "not seen" in why
+
+
+def test_approach_keeps_the_retracted_gripper_off_the_table():
+    # a longer gripper raises the closest edge distance above approach_min_edge
+    offs = dict(ROBOT_OFFS, c=0.46)  # tip 0.49 m, so the edge may come to 0.52 m
+    dist, why = P.approach_distance(-0.98, offs, 0.55, 0.48)
+    assert why is None and 0.55 - dist >= 0.52 - 1e-9
+
+
+def test_approach_backs_away_from_something_inside_the_retracted_gripper_reach():
+    # real robot, cup 3: after SEARCH drove 1.4 m along the table, REACH saw something
+    # 0.416 m out (the table top's edge line said 0.558 m) with the cup 0.677 m out
+    dist, why = P.approach_distance(-0.677, ROBOT_OFFS, 0.416, 0.48, past=0.025)
+    assert why is None
+    assert dist == pytest.approx(-(0.48 - 0.416 + 0.02))
+    # afterwards plan_reach's rule passes: the retracted tip is outside it, the cup in reach
+    edge, cup_y = 0.416 - dist, -0.677 + dist
+    assert ROBOT_OFFS["c"] + 0.03 <= edge - 0.03
+    plan, why = P.plan_reach(np.array([0.0, cup_y - 0.025, 0.797]), 0.026, 0.737, edge,
+                             ROBOT_OFFS)
+    assert why is None and plan["extension"] <= 0.50
+
+
+def test_approach_backs_away_only_as_far_as_the_cup_allows():
+    # backing the full 8.4 cm would need 0.507 m; backing 6.4 cm still reaches (0.487 m)
+    dist, why = P.approach_distance(-0.81, ROBOT_OFFS, 0.416, 0.48, past=0.025)
+    assert why is None and dist == pytest.approx(-(0.48 - 0.416))
+
+
+def test_approach_refuses_when_backing_away_loses_the_cup():
+    dist, why = P.approach_distance(-0.85, ROBOT_OFFS, 0.416, 0.48, past=0.025)
+    assert dist is None and "0.42 m away" in why and "out of reach" in why

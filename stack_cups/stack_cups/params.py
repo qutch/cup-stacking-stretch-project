@@ -133,6 +133,12 @@ FIND_CUP = {
     # 0 = do not change the distance.
     "edge_distance": 0.55,
     "edge_tol": 0.03,
+    # APPROACH (before REACH): a cup beyond the arm's reach (plan_reach's 0.50 m) makes the
+    # base turn to the table, drive closer, turn back and line up again. The table edge may
+    # come no closer to the base center than this (nor than the retracted gripper's
+    # clearance, ~0.47 m). 0 = never drive closer.
+    "approach_min_edge": 0.48,
+    "approach_margin": 0.02,  # m of arm extension to leave spare when there is room
     "w_max": 0.3,  # rad/s, turning in place
     "w_min": 0.08,  # rad/s, slowest turn command that still turns the base
     # --- search when no cup is in view (roadmap 1.2)
@@ -231,6 +237,10 @@ PLACE_CUP = {
     "stack_base_cups": 2,  # cups in the bottom row: 2 = 2-1 (3 cups), 3 = 3-2-1 (6 cups)
     "stack_gap": 0.01,  # m between neighboring cup rims in the base row
     "stack_area_margin": 0.01,  # m clearance from the tape boundary
+    # m from the tape's edge nearest the robot to the base row's center line; 0: the row is
+    # centered in the taped rectangle. Over 0 the spots do not move when blue beyond the
+    # table joins the tape and stretches it away from the robot (stacking.row_frame)
+    "stack_row_from_edge": 0.0,
     # m, center error for detecting a previously placed cup. Neighboring spots are a rim
     # plus stack_gap apart (0.105 m), so a cup this close leaves no room for another. Real
     # robot: a placed cup was seen 4.4 cm from its spot after the base moved, its spot was
@@ -246,6 +256,10 @@ PLACE_CUP = {
     # false: the cup is already held rim down (picked up standing rim down), so skip
     # the flip (an upright cup flipped by the wrist roll slipped out in the sim)
     "place_flip": True,
+    # finger position past the hold to open to when letting go of a placed cup (capped at
+    # gripper_open). Fully open pushed the neighboring cups apart on the real robot.
+    # Sim: 1.0 = open to gripper_open, as before.
+    "place_release_open": 1.0,
 }
 
 ALL = {**ROBOT, **CUP, **FIND_CUP, **CARRY, **PLACE_CUP}

@@ -456,6 +456,63 @@ class FindCup(CupRobot):
         return align_arm(self, self.measure_fresh, offs, self.cfg, key="cup",
                          why_lost=lambda: self.camera.last_miss)
 
+    def approach_for_reach(self, offs):
+        """Before REACH, put the base where plan_reach can reach the cup safely: turn to
+        face the table, drive (P.approach_distance), turn back, square up and line up with
+        the cup again. Closer: the cup is beyond the arm's reach (real robot: a cup
+        0.915 m out needed 0.53 m of the arm's 0.50 m). Away: something on the arm side at
+        or below the table top is inside the retracted gripper's reach (real robot: after
+        SEARCH drove 1.4 m along the table, REACH saw something 0.416 m out where the table
+        top's edge was 0.558 m, and refused). The nearest thing stays at least
+        approach_min_edge from the base center. Returns the grasp offsets to reach with."""
+        c = self.cfg
+        if c["approach_min_edge"] <= 0:
+            return offs
+        m = self.measure_fresh(8, full=True)
+        if m is None:
+            return offs  # REACH measures again and says what is wrong
+        dist, why = P.approach_distance(m["cup"][1], offs, m["edge"], c["approach_min_edge"],
+                                        past=c["grasp_reach_past"], margin=c["approach_margin"])
+        if dist == 0.0:
+            return offs
+        try:  # which is it: the table top's edge, or something in front of it?
+            line = self.table_edge_fresh(looks=1)
+            seen = f"; the table top's edge line is {line['distance']:.3f} m away"
+        except RuntimeError:
+            seen = "; no table-top edge line in view"
+        if dist is None:
+            raise RuntimeError(f"not safe to reach: {why}{seen}")
+        toward = dist > 0
+        what = (f"drive {dist * 100:.1f} cm closer to the table so the arm reaches the cup"
+                if toward else
+                f"back {-dist * 100:.1f} cm away from the table: something at or below the "
+                f"table top is {m['edge']:.3f} m out, inside the retracted gripper's reach")
+        self.confirm(f"approach: {what}")
+        self.set_phase("APPROACH", f"{what} (nearest thing on the arm side {m['edge']:.3f} m "
+                                   f"away{seen})")
+        # The retracted gripper turns with the base, on a circle about as far out as the
+        # nearest thing: keep the arm in and the gripper well above the table top for it
+        lift0 = self.joint_pos("joint_lift")
+        top = m["table_top"] if m.get("table_top") is not None else m["cup"][2]
+        high = min(1.05, max(lift0 or 0.0, top + 0.15 - offs["h"]))
+        self.move({"wrist_extension": 0.0, "joint_lift": high})
+        self.wait_joint_still("joint_lift")
+        quarter = -math.pi / 2  # the arm side is base -y: turn clockwise to face it
+        self.turn_by(quarter, w_max=c["w_max"], w_min=c["w_min"])
+        moved = self.drive_by(dist, v_max=c["v_max"], v_min=c["v_min"], decel=c["decel"],
+                              tol=c["drive_tol"])
+        self.turn_by(-quarter, w_max=c["w_max"], w_min=c["w_min"])
+        self.log(f"[APPROACH] drove {moved * 100:+.1f} cm toward the table")
+        if lift0 is not None and abs(high - lift0) > 0.005:
+            self.move({"joint_lift": lift0})  # back to READY's height: the cup stays in view
+            self.wait_joint_still("joint_lift")
+        edge = self.turn_square()
+        self.log(f"[APPROACH] table edge now {edge['distance']:.3f} m from the base center")
+        if "align" in self.steps:
+            offs = self.align(offs)
+        self.confirm("reach: lower to the cup and extend the arm, from the new distance")
+        return offs
+
     def reach(self, offs):
         self.set_phase("REACH", "measuring cup and table with depth")
         m = self.measure_fresh(8, full=True)
@@ -549,6 +606,7 @@ class FindCup(CupRobot):
         grasp = None
         if self.step("reach", "lower to the cup and extend the arm"
                               + (", then close the gripper" if self.cfg["grasp"] else "")):
+            offs = self.approach_for_reach(offs)
             grasp = self.reach(offs)
         if grasp is not None and self.step("carry", "lift the cup clear and pull the arm in"):
             self.carry(grasp)

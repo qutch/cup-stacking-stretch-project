@@ -100,3 +100,40 @@ def test_a_cup_on_a_spot_shows_in_depth():
     assert S.spot_points(pts, slots[2]["xy"], slots[2]["contact_z"], 0.12, r) == 0
     pts = np.r_[pts, _cup_points(slots[2]["xy"], 0.85, seed=4)]
     assert S.spot_points(pts, slots[2]["xy"], slots[2]["contact_z"], 0.12, r) > 100
+
+
+def test_row_runs_along_the_tape_edge_the_robot_is_parked_parallel_to():
+    # real robot: blue beyond the table joined the tape into a 0.33 x 1.38 m rectangle,
+    # its long side pointing away from the robot (along the arm, -y)
+    corners = [[0.225, -0.583], [0.36, -1.952], [0.684, -1.92], [0.55, -0.551]]
+    center, axis, along, across = S.row_frame(corners)
+    assert abs(axis[0]) > 0.99  # along the base's x axis, not along the arm
+    assert along == pytest.approx(0.33, abs=0.01)
+    assert across == pytest.approx(1.38, abs=0.01)
+    # anchored to the near edge: the row stays 11 cm inside it, wherever the far edge is
+    center, axis, _, _ = S.row_frame(corners, row_from_edge=0.11)
+    # 11 cm from the near edge's midpoint, square to it, away from the robot
+    assert center == pytest.approx([0.3875 + 0.11 * axis[1], -0.567 - 0.11 * axis[0]],
+                                   abs=0.002)
+    far = [[0.225, -0.583], [0.30, -1.30], [0.62, -1.27], [0.55, -0.551]]
+    assert S.row_frame(far, 0.11)[0] == pytest.approx(center, abs=0.01)
+
+
+def test_row_frame_matches_tape_frame_for_the_sim_tape():
+    area = np.array([[0.92, -0.58], [1.40, -0.58], [1.40, -0.88], [0.92, -0.88]])
+    center, axis, along, across = S.row_frame(area)
+    assert center == pytest.approx([1.16, -0.73])
+    assert axis == pytest.approx([1.0, 0.0])
+    assert (along, across) == pytest.approx((0.48, 0.30))
+    # a tape deeper than it is wide still gets a row parallel to the robot
+    deep = np.array([[0.92, -0.58], [1.10, -0.58], [1.10, -1.10], [0.92, -1.10]])
+    assert S.row_frame(deep)[1] == pytest.approx([1.0, 0.0])
+
+
+def test_release_opens_a_little_past_the_hold_not_all_the_way():
+    # real robot: fingers hold a cup at +0.052 (first touch +0.070), fully open is 0.45
+    assert S.release_opening(0.052, 0.10, 0.45) == pytest.approx(0.152)
+    assert S.release_opening(0.40, 0.10, 0.45) == pytest.approx(0.45)  # capped
+    assert S.release_opening(None, 0.10, 0.45) == pytest.approx(0.45)  # unknown: open fully
+    # sim: 1.0 keeps opening to gripper_open
+    assert S.release_opening(0.20, 1.0, 0.3) == pytest.approx(0.3)

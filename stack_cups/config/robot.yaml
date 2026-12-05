@@ -74,6 +74,8 @@
     square_tries: 3
     edge_distance: 0.55       # verify: arm reach to the cups from here
     edge_tol: 0.03
+    approach_min_edge: 0.48   # m: closest the table edge may come when driving closer to reach a cup
+    approach_margin: 0.02
     w_max: 0.2
     w_min: 0.05                    # verify: slowest turn that still turns
     search_pan_step: 0.6
@@ -83,7 +85,7 @@
     search_drive_max: 1.0      # blind drive along the table: keep the path clear
     search_samples: 3
     ready_above_cup: 0.05     # higher hides the cup from the head camera
-    v_max: 0.05
+    v_max: 0.08
     v_min: 0.01               # verify on the robot: slowest command that still moves the base
     decel: 0.05
     drive_tol: 0.005
@@ -134,6 +136,7 @@
     stack_base_cups: 2         # 2-1 pyramid: two on the table, one on top
     stack_gap: 0.01
     stack_area_margin: 0.01
+    stack_row_from_edge: 0.11   # tape strip (~5 cm) + margin + half a rim: blue beyond the table stretched the tape away from the robot
     stack_spot_xy_tol: 0.06       # a placed cup was seen 4.4 cm off its spot
     stack_spot_z_tol: 0.05
     stack_spot_min_points: 40
@@ -141,3 +144,5 @@
     stack_release_drop: 0.015     # the held cup slips down in the fingers: let go above contact
     stack_flip_lift: 0.95
     place_flip: true
+    place_release_open: 0.10     # past the hold (~+0.05): fingers to ~+0.15; fully open (0.45)
+                                 # pushed the neighbor cups apart. First touch was ~+0.07

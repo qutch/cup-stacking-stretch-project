@@ -249,9 +249,14 @@ def table_edge_line(points_base, side=-1, z_range=(0.4, 1.2), bin_x=0.02, x_half
             "bins": int(np.count_nonzero(keep))}
 
 
+MAX_EXT = 0.50  # m, the most arm extension plan_reach allows
+RETRACTED_TIP = 0.03  # m, the retracted gripper's tip beyond the grasp center
+EDGE_MARGIN = 0.03  # m, the retracted tip's clearance from the table edge
+
+
 def plan_reach(cup, cup_radius, table_top, edge_dist, offsets, *,
-               finger_clearance=0.035, approach_gap=0.0, max_ext=0.50,
-               lift_range=(0.05, 1.05), retracted_tip=0.03, edge_margin=0.03):
+               finger_clearance=0.035, approach_gap=0.0, max_ext=MAX_EXT,
+               lift_range=(0.05, 1.05), retracted_tip=RETRACTED_TIP, edge_margin=EDGE_MARGIN):
     """Lift height and arm extension that put the grasp center at the cup.
 
     offsets: dict measured from TF with the wrist straight out:
@@ -275,9 +280,54 @@ def plan_reach(cup, cup_radius, table_top, edge_dist, offsets, *,
         return None, f"cup is out of reach (needs {ext:.2f} m, max {max_ext:.2f} m)"
     tip = offsets["c"] + retracted_tip
     if edge_dist is not None and tip > edge_dist - edge_margin:
-        return None, (f"table edge is {edge_dist:.2f} m away but the retracted gripper "
-                      f"reaches {tip:.2f} m; lowering it would hit the table")
+        return None, (f"table edge (or something in front of it, below the table top) is "
+                      f"{edge_dist:.2f} m away but the retracted gripper reaches {tip:.2f} m; "
+                      f"lowering it would hit it")
     return {"lift": lift, "extension": ext, "grasp_z": grasp_z}, None
+
+
+def approach_distance(cup_y, offsets, edge_dist, min_edge, *, past=0.0, margin=0.02,
+                      max_ext=MAX_EXT, retracted_tip=RETRACTED_TIP, edge_margin=EDGE_MARGIN):
+    """How far to drive the base straight toward the table (base -y; negative = away from
+    it) so plan_reach can reach a cup at base_link y `cup_y`, `past` beyond its center:
+    (distance, None), with 0.0 when no drive is needed, or (None, why).
+
+    `edge_dist` is REACH's table_edge_distance: the nearest depth point on the arm side
+    from the floor up to the table top, so the table edge or anything in front of it (real
+    robot: 0.416 m where the table top's edge was 0.558 m, so REACH refused). It may come
+    no closer than `min_edge`, nor than plan_reach's rule for the retracted gripper (its tip
+    edge_margin outside it), which also keeps the gripper's circle off it while the base
+    turns. Closer than that: back away, `margin` past the limit if the cup stays in reach,
+    else just to it. Farther, with the cup out of reach: drive closer, leaving `margin` of
+    extension spare when the edge allows, else just far enough."""
+    need = -cup_y + past - offsets["c"]
+    if edge_dist is None:
+        if need <= max_ext:
+            return 0.0, None
+        return None, (f"cup is out of reach (needs {need:.2f} m, max {max_ext:.2f} m) and the "
+                      f"table edge was not seen, so not driving closer")
+    floor = max(min_edge, offsets["c"] + retracted_tip + edge_margin)
+    if edge_dist < floor:
+        least = floor - edge_dist
+        for back in (least + margin, least):
+            if need + back <= max_ext:
+                return -float(back), None
+        return None, (f"something on the arm side at or below the table top is "
+                      f"{edge_dist:.2f} m away (it may come to {floor:.2f} m), and backing "
+                      f"{least * 100:.1f} cm away from it puts the cup out of reach (needs "
+                      f"{need + least:.2f} m, max {max_ext:.2f} m); clear it or move the cup")
+    if need <= max_ext:
+        return 0.0, None
+    room = edge_dist - floor
+    want, least = need - (max_ext - margin), need - max_ext
+    if want <= room:
+        return float(want), None
+    if least <= room:
+        return float(room), None
+    return None, (f"cup is out of reach (needs {need:.2f} m, max {max_ext:.2f} m) and the "
+                  f"table edge {edge_dist:.2f} m away leaves {max(room, 0.0) * 100:.1f} cm to "
+                  f"drive closer (the edge may come to {floor:.2f} m); move the cup or the "
+                  f"robot closer by hand")
 
 
 def split_cups(pts, cam_xy, bin_m=0.01, min_rise=0.015, gap=0.03, min_pts=8,

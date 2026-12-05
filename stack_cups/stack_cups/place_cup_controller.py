@@ -93,13 +93,19 @@ class PlaceCup(CupRobot):
         return snap, area, float(table_top), placed
 
     def make_slots(self, area, table_top):
-        center, axis, long_extent, short_extent = S.tape_frame(area)
+        # The row along the tape edge the base is parked parallel to, not along the
+        # tape's longest side (see stacking.row_frame)
         c = self.cfg
-        if not S.fits_tape(long_extent, short_extent, c["cup_rim_diameter"],
+        center, axis, along, across = S.row_frame(area, c["stack_row_from_edge"])
+        if not S.fits_tape(along, across, c["cup_rim_diameter"],
                            c["stack_gap"], c["stack_area_margin"],
                            c["stack_base_cups"]):
             raise RuntimeError(f"pyramid does not fit the visible tape "
-                               f"({long_extent:.2f} x {short_extent:.2f} m)")
+                               f"({along:.2f} m along the robot x {across:.2f} m)")
+        self.log(f"[SELECT] tape {along:.2f} m along the robot x {across:.2f} m across; base "
+                 f"row centered at base_link ({center[0]:+.3f}, {center[1]:+.3f}), "
+                 f"{math.degrees(math.atan2(axis[1], axis[0])):+.1f} deg from the base's x "
+                 f"axis")
         slots = S.pyramid_slots(center, axis, table_top, c["cup_height"],
                                 c["cup_rim_diameter"], c["stack_gap"],
                                 c["stack_base_cups"])
@@ -259,7 +265,15 @@ class PlaceCup(CupRobot):
         self.move_joint_precise("joint_lift", elevated_lift, (0.0, 1.1))
         self.move_joint_precise("wrist_extension", plan["extension"], (0.0, 0.52))
         self.move_joint_precise("joint_lift", plan["lift"], (0.0, 1.1))
-        self.move({"joint_gripper_finger_left": self.cfg["gripper_open"]})
+        # Let go by opening a little past the hold, not all the way: fully open, the
+        # fingers pushed the neighboring cups apart (S.release_opening)
+        held = self.joint_pos("joint_gripper_finger_left")
+        release = S.release_opening(held, self.cfg["place_release_open"],
+                                    self.cfg["gripper_open"])
+        self.log(f"[PLACE] letting go: fingers "
+                 f"{'unknown' if held is None else f'{held:+.3f}'} -> {release:+.3f} "
+                 f"(fully open {self.cfg['gripper_open']:+.3f})")
+        self.move({"joint_gripper_finger_left": release})
         self.wait_joint_still("joint_gripper_finger_left")
         self.move_joint_precise("joint_lift", clear_lift, (0.0, 1.1))
         self.move_joint_precise("wrist_extension", 0.0, (0.0, 0.52))

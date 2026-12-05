@@ -26,6 +26,63 @@ def tape_frame(area):
     return center, axis, float(extents[0]), float(extents[1])
 
 
+def row_frame(corners, row_from_edge=0.0):
+    """Where the pyramid's base row goes in the taped rectangle (4 corners in order around
+    it, base_link xy; the robot is at the origin): (center, axis, along, across).
+
+    The row runs along the rectangle's edge closest to base_link's x axis, the edge
+    carry_to_stack parks the base parallel to, so the row is parallel to the robot and
+    every cup in it is the same reach away. (Its longest side, as tape_frame takes it,
+    pointed away from the robot on the real robot: blue things beyond the table joined
+    the tape into a 0.33 x 1.38 m "tape", and the cups went in a line along the arm.)
+    along and across are the rectangle's extents along and across the row.
+
+    row_from_edge 0: the row is centered in the rectangle. Over 0: the row's center line
+    is that far in from the rectangle's edge nearest the robot, centered along that edge,
+    so blue beyond the table that stretches the rectangle away from the robot does not move
+    the spots (it moved them by 34 cm between two runs on the real robot)."""
+    c = np.asarray(corners, dtype=float)
+    if c.shape != (4, 2) or not np.all(np.isfinite(c)):
+        raise ValueError("the taped rectangle needs 4 finite xy corners")
+    edges = [(c[i], c[(i + 1) % 4]) for i in range(4)]
+
+    def tilt(edge):  # the edge's angle from the x axis, as a line: in [0, pi/2]
+        d = edge[1] - edge[0]
+        a = abs(np.arctan2(d[1], d[0])) % np.pi
+        return min(a, np.pi - a)
+
+    order = sorted(range(4), key=lambda i: tilt(edges[i]))
+    near_x = [edges[i] for i in order[:2]]  # the two opposite edges closest to x
+    near = min(near_x, key=lambda e: float(np.linalg.norm((e[0] + e[1]) / 2.0)))
+    d = near[1] - near[0]
+    along = float(np.linalg.norm(d))
+    if along == 0.0:
+        raise ValueError("the taped rectangle has a zero-length edge")
+    axis = d / along
+    if axis[0] < 0.0 or (axis[0] == 0.0 and axis[1] < 0.0):
+        axis = -axis  # slots go in +x order, as tape_frame gives them
+    other = edges[order[2]]
+    across = float(np.linalg.norm(other[1] - other[0]))
+    center = c.mean(axis=0)
+    if row_from_edge > 0.0:
+        mid = (near[0] + near[1]) / 2.0
+        inward = np.array([-axis[1], axis[0]])
+        if float(np.dot(center - mid, inward)) < 0.0:
+            inward = -inward
+        center = mid + row_from_edge * inward
+    return center, axis, along, across
+
+
+def release_opening(held, open_by, full_open):
+    """Finger position to let go of a placed cup: `open_by` past where the fingers hold it
+    (`held`), never past `full_open`; `full_open` when the held position is unknown.
+    Opening all the way pushed the cup next to it in the pyramid: the fingers open along
+    the row, and a base-row neighbor is only ~2.7 cm away at grasp height."""
+    if held is None:
+        return float(full_open)
+    return float(min(full_open, held + open_by))
+
+
 def pyramid_slots(center, axis, table_top, cup_height, rim_diameter, gap=0.01, base=3):
     """Ordered placement slots of a flipped pyramid with `base` cups in its bottom row:
     the base row along `axis`, left to right, then each row up (one cup fewer, every cup
