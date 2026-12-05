@@ -123,6 +123,9 @@ class FindCup(CupRobot):
             "max_out": c["cup_max_out"],
             "split": {"min_rise": c["split_min_rise"]},
         }
+        grasp = self.lookup(BASE_FRAME, GRASP_FRAME)
+        if grasp is not None:  # the retracted gripper's lowest point, for P.under_gripper
+            opts["gripper_bottom"] = float(grasp[1][2]) - P.GRIPPER_BELOW
         return P.measure_cup(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
                              snap["T_base"], snap["T_cd"], full, target=target, opts=opts)
 
@@ -176,6 +179,10 @@ class FindCup(CupRobot):
             edges = [s["edge"] for s in found if s.get("edge") is not None]
             m["table_top"] = float(np.median(tops)) if tops else None
             m["edge"] = float(np.min(edges)) if edges else None
+            above = [s["above"] for s in found if s.get("above") is not None]
+            m["above"] = float(np.min(above)) if above else None
+            edge_tops = [s["edge_top"] for s in found if s.get("edge_top") is not None]
+            m["edge_top"] = float(np.median(edge_tops)) if edge_tops else None
         return m
 
     def show(self, m):
@@ -471,8 +478,15 @@ class FindCup(CupRobot):
         m = self.measure_fresh(8, full=True)
         if m is None:
             return offs  # REACH measures again and says what is wrong
+        # The gripper comes down to grasp_height over the table top; when its bottom then
+        # stays above everything the table edge was measured from, it may be lowered with
+        # the retracted gripper over the edge, so only the base's clearance limits the
+        # drive (real robot: a cup 0.46 m into the table needed 0.59 m of a 0.50 m arm,
+        # and the retracted gripper's rule let the base come only 3.7 cm closer)
+        over_ok = c["grasp_height"] - P.GRIPPER_BELOW >= P.EDGE_ABOVE_TOP
         dist, why = P.approach_distance(m["cup"][1], offs, m["edge"], c["approach_min_edge"],
-                                        past=c["grasp_reach_past"], margin=c["approach_margin"])
+                                        past=c["grasp_reach_past"], margin=c["approach_margin"],
+                                        over_edge_ok=over_ok, above_dist=m.get("above"))
         if dist == 0.0:
             return offs
         try:  # which is it: the table top's edge, or something in front of it?
@@ -518,18 +532,21 @@ class FindCup(CupRobot):
         m = self.measure_fresh(8, full=True)
         if m is None:
             raise RuntimeError(f"lost the cup before reaching: {self.camera.last_miss}")
-        cup, top, edge = m["cup"], m["table_top"], m["edge"]
+        cup, top, edge, above = m["cup"], m["table_top"], m["edge"], m.get("above")
         self.log(f"cup center ({cup[0]:.3f}, {cup[1]:.3f}, {cup[2]:.3f}) m, "
                  f"radius {m['radius'] * 100:.1f} cm; table top "
                  f"{'unknown' if top is None else f'{top:.3f} m'}; table edge "
-                 f"{'unknown' if edge is None else f'{edge:.3f} m'} from base center")
+                 f"{'unknown' if edge is None else f'{edge:.3f} m'} from base center; nearest "
+                 f"thing on the table in the gripper's way "
+                 f"{'none' if above is None else f'{above:.3f} m'}")
         self.check_cup_height(m.get("cup_height"))
         target = np.array(cup, dtype=float)
         if self.cfg["grasp_height"] >= 0 and top is not None:
             target[2] = top + self.cfg["grasp_height"]
             self.log(f"grasping {self.cfg['grasp_height']:.3f} m above the table top")
         past = self.cfg["grasp_reach_past"]
-        plan, why = P.plan_reach(target, m["radius"], top, edge, offs, approach_gap=-past)
+        plan, why = P.plan_reach(target, m["radius"], top, edge, offs, approach_gap=-past,
+                                 edge_top=m.get("edge_top"), above_dist=m.get("above"))
         if plan is None:
             raise RuntimeError(f"not safe to reach: {why}")
         self.log(f"plan: lift {plan['lift']:.3f} m (grasp height {plan['grasp_z']:.3f} m), "

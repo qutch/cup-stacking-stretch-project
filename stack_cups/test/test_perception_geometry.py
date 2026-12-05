@@ -312,3 +312,82 @@ def test_approach_backs_away_only_as_far_as_the_cup_allows():
 def test_approach_refuses_when_backing_away_loses_the_cup():
     dist, why = P.approach_distance(-0.85, ROBOT_OFFS, 0.416, 0.48, past=0.025)
     assert dist is None and "0.42 m away" in why and "out of reach" in why
+
+
+def test_reach_past_the_edge_when_the_gripper_stays_above_what_the_edge_is():
+    # real robot: retracted gripper tip 0.442 m out, table edge 0.41 m after APPROACH. The
+    # gripper comes down to 6 cm over the table top (its bottom 3.5 cm over it), above
+    # everything the edge was measured from (up to 2 cm over the top)
+    top = 0.735
+    cup = np.array([-0.03, -0.88, top + 0.06])
+    edge_top = top + P.EDGE_ABOVE_TOP
+    plan, why = P.plan_reach(cup, 0.04, top, 0.41, ROBOT_OFFS, edge_top=edge_top)
+    assert why is None and plan["extension"] <= P.MAX_EXT
+    # without edge_top (unknown heights) the old rule still refuses
+    plan, why = P.plan_reach(cup, 0.04, top, 0.41, ROBOT_OFFS)
+    assert plan is None and "retracted gripper" in why
+    # grasping lower, the gripper's bottom would reach below edge_top: refused
+    low = cup.copy()
+    low[2] = top + 0.035
+    plan, why = P.plan_reach(low, 0.04, top, 0.41, ROBOT_OFFS, edge_top=edge_top)
+    assert plan is None
+
+
+def test_reach_refuses_with_something_standing_under_the_retracted_gripper():
+    top = 0.735
+    cup = np.array([-0.03, -0.88, top + 0.06])
+    plan, why = P.plan_reach(cup, 0.04, top, 0.41, ROBOT_OFFS, edge_top=top + 0.02,
+                             above_dist=0.43)
+    assert plan is None and "standing on the table" in why
+
+
+def test_approach_for_a_cup_deep_in_the_table_uses_the_base_clearance():
+    # real robot: needs 0.59 m (max 0.50), edge 0.517 m: the retracted gripper's rule left
+    # 3.7 cm; with the gripper above the edge's heights the base may come to 0.40 m
+    cup_y = -(0.59 + 0.412 - 0.025)
+    dist, why = P.approach_distance(cup_y, ROBOT_OFFS, 0.517, 0.48, past=0.025)
+    assert dist is None and "3.7 cm" in why
+    dist, why = P.approach_distance(cup_y, ROBOT_OFFS, 0.522, 0.40, past=0.025,
+                                    over_edge_ok=True)
+    assert why is None and dist == pytest.approx(0.59 - 0.48)
+    assert 0.522 - dist >= 0.40
+    # something standing on the table 0.55 m out leaves 7.8 cm (tip 0.442 + 3 cm): too little
+    dist, why = P.approach_distance(cup_y, ROBOT_OFFS, 0.522, 0.40, past=0.025,
+                                    over_edge_ok=True, above_dist=0.55)
+    assert dist is None
+
+
+def test_obstacles_on_the_table_leave_out_the_target_cup():
+    rng = np.random.default_rng(0)
+    cup = np.c_[rng.normal(0.0, 0.01, 200), rng.normal(-0.90, 0.01, 200),
+                rng.uniform(0.76, 0.85, 200)]
+    other = np.c_[rng.normal(0.02, 0.01, 200), rng.normal(-0.55, 0.01, 200),
+                  rng.uniform(0.76, 0.85, 200)]
+    pts = np.r_[cup, other]
+    near = P.table_edge_distance(pts, 0.0, 0.10, 1.2, z_min=0.755,
+                                 exclude=([0.0, -0.90], 0.07))
+    assert near == pytest.approx(0.55, abs=0.03)
+    alone = P.table_edge_distance(cup, 0.0, 0.10, 1.2, z_min=0.755,
+                                  exclude=([0.0, -0.90], 0.07))
+    assert alone is None
+
+
+def test_under_gripper_ignores_the_robots_own_gripper():
+    # real robot: READY's lift put the retracted gripper ~0.85 m up, 0.15-0.44 m out; the
+    # check for things on the table found it at 0.223 m and refused every reach
+    rng = np.random.default_rng(5)
+    top = 0.735
+    gripper = np.c_[rng.normal(0.0, 0.03, 300), rng.uniform(-0.44, -0.22, 300),
+                    rng.uniform(0.83, 0.93, 300)]
+    cup = np.array([-0.009, -0.681, 0.80])
+    cup_pts = np.c_[rng.normal(cup[0], 0.01, 300), rng.normal(cup[1], 0.01, 300),
+                    rng.uniform(top + 0.005, top + 0.12, 300)]
+    bottom = 0.851 - P.GRIPPER_BELOW
+    assert P.under_gripper(np.r_[gripper, cup_pts], cup, 0.031, top, bottom) is None
+    # a cup standing under the gripper's way down is still found
+    other = np.c_[rng.normal(0.02, 0.01, 300), rng.normal(-0.40, 0.01, 300),
+                  rng.uniform(top + 0.005, top + 0.12, 300)]
+    near = P.under_gripper(np.r_[gripper, cup_pts, other], cup, 0.031, top, bottom)
+    assert near == pytest.approx(0.40, abs=0.03)
+    # gripper already down at the table: nothing left to check
+    assert P.under_gripper(other, cup, 0.031, top, top + 0.03) is None

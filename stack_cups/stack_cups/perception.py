@@ -168,12 +168,16 @@ def estimate_table_top(points_base, cup_center, cup_radius, ring=(0.03, 0.20), b
     return float(np.median(in_bin))
 
 
-def table_edge_distance(points_base, x_center, half_width, z_max, side=-1):
+def table_edge_distance(points_base, x_center, half_width, z_max, side=-1, z_min=0.05,
+                        exclude=None):
     """Distance from the base center to the nearest obstacle on the arm side
-    (base_link -y when side=-1), within a corridor around x_center, from just above
-    the floor up to z_max. None if nothing is seen."""
+    (base_link -y when side=-1), within a corridor around x_center, from z_min (just above
+    the floor) up to z_max. exclude: (xy, radius), points to leave out (e.g. the target
+    cup). None if nothing is seen."""
     p = points_base
-    sel = (np.abs(p[:, 0] - x_center) < half_width) & (p[:, 2] > 0.05) & (p[:, 2] < z_max)
+    sel = (np.abs(p[:, 0] - x_center) < half_width) & (p[:, 2] > z_min) & (p[:, 2] < z_max)
+    if exclude is not None:
+        sel &= np.linalg.norm(p[:, :2] - np.asarray(exclude[0], float)[:2], axis=1) > exclude[1]
     sel &= (p[:, 1] * side) > 0.22  # ignore the robot's own base (~0.17 m half width)
     if np.count_nonzero(sel) < 20:
         return None
@@ -252,18 +256,45 @@ def table_edge_line(points_base, side=-1, z_range=(0.4, 1.2), bin_x=0.02, x_half
 MAX_EXT = 0.50  # m, the most arm extension plan_reach allows
 RETRACTED_TIP = 0.03  # m, the retracted gripper's tip beyond the grasp center
 EDGE_MARGIN = 0.03  # m, the retracted tip's clearance from the table edge
+# m the gripper reaches below its grasp center with the wrist straight (stretch-re2-2204,
+# TF: the fingertips are 0.3 cm above it, the wrist and the arm higher still; the finger
+# pads reach ~2 cm below)
+GRIPPER_BELOW = 0.025
+EDGE_ABOVE_TOP = 0.02  # m: the table edge is measured from the floor up to this over the top
+SELF_MARGIN = 0.015  # m kept between the gripper's bottom and the space checked under it
+
+
+def under_gripper(points_base, cup, radius, table_top, gripper_bottom, half_width=0.10):
+    """Distance from the base center to the nearest thing standing on the table in the
+    space the retracted gripper comes down through: from EDGE_ABOVE_TOP over the table top
+    up to just under the gripper's bottom (`gripper_bottom`, z in base_link), in a corridor
+    `half_width` around the cup's x, not counting the cup itself. Only below the gripper:
+    above it, the depth camera sees the robot's own wrist and gripper (real robot: the
+    gripper, 0.22 m out at READY's height, refused every reach). None if nothing is there
+    or the gripper is already that low."""
+    z_min = table_top + EDGE_ABOVE_TOP
+    z_max = gripper_bottom - SELF_MARGIN
+    if z_max <= z_min:
+        return None
+    return table_edge_distance(points_base, cup[0], half_width, z_max, z_min=z_min,
+                               exclude=(cup, radius + 0.02))
 
 
 def plan_reach(cup, cup_radius, table_top, edge_dist, offsets, *,
                finger_clearance=0.035, approach_gap=0.0, max_ext=MAX_EXT,
-               lift_range=(0.05, 1.05), retracted_tip=RETRACTED_TIP, edge_margin=EDGE_MARGIN):
+               lift_range=(0.05, 1.05), retracted_tip=RETRACTED_TIP, edge_margin=EDGE_MARGIN,
+               edge_top=None, above_dist=None, gripper_below=GRIPPER_BELOW):
     """Lift height and arm extension that put the grasp center at the cup.
 
     offsets: dict measured from TF with the wrist straight out:
       h = grasp_z - lift, c = -grasp_y - extension (arm reaches along base -y).
     Safety rules (all from depth):
       - grasp height >= table top + finger_clearance, so the fingers clear the table
-      - the retracted gripper must be outside the table edge before it is lowered
+      - the retracted gripper must be outside the table edge before it is lowered, unless
+        its bottom (gripper_below under the grasp center) stays above edge_top, the
+        height up to which edge_dist was measured: then it passes over all of that
+      - nothing standing on the table (above_dist: nearest depth point above edge_top,
+        not the cup) may be under the retracted gripper as it comes down
       - the extension must be within the arm's range
     Returns (plan_dict, None) or (None, reason).
     """
@@ -279,7 +310,11 @@ def plan_reach(cup, cup_radius, table_top, edge_dist, offsets, *,
     if ext > max_ext:
         return None, f"cup is out of reach (needs {ext:.2f} m, max {max_ext:.2f} m)"
     tip = offsets["c"] + retracted_tip
-    if edge_dist is not None and tip > edge_dist - edge_margin:
+    over_edge_ok = edge_top is not None and grasp_z - gripper_below >= edge_top
+    if above_dist is not None and tip > above_dist - edge_margin:
+        return None, (f"something standing on the table is {above_dist:.2f} m away, under "
+                      f"the retracted gripper (it reaches {tip:.2f} m) as it comes down")
+    if not over_edge_ok and edge_dist is not None and tip > edge_dist - edge_margin:
         return None, (f"table edge (or something in front of it, below the table top) is "
                       f"{edge_dist:.2f} m away but the retracted gripper reaches {tip:.2f} m; "
                       f"lowering it would hit it")
@@ -287,7 +322,8 @@ def plan_reach(cup, cup_radius, table_top, edge_dist, offsets, *,
 
 
 def approach_distance(cup_y, offsets, edge_dist, min_edge, *, past=0.0, margin=0.02,
-                      max_ext=MAX_EXT, retracted_tip=RETRACTED_TIP, edge_margin=EDGE_MARGIN):
+                      max_ext=MAX_EXT, retracted_tip=RETRACTED_TIP, edge_margin=EDGE_MARGIN,
+                      over_edge_ok=False, above_dist=None):
     """How far to drive the base straight toward the table (base -y; negative = away from
     it) so plan_reach can reach a cup at base_link y `cup_y`, `past` beyond its center:
     (distance, None), with 0.0 when no drive is needed, or (None, why).
@@ -299,14 +335,21 @@ def approach_distance(cup_y, offsets, edge_dist, min_edge, *, past=0.0, margin=0
     edge_margin outside it), which also keeps the gripper's circle off it while the base
     turns. Closer than that: back away, `margin` past the limit if the cup stays in reach,
     else just to it. Farther, with the cup out of reach: drive closer, leaving `margin` of
-    extension spare when the edge allows, else just far enough."""
+    extension spare when the edge allows, else just far enough.
+
+    over_edge_ok: the gripper comes down to grasp height above everything edge_dist
+    measured (plan_reach's edge_top rule), so only `min_edge` (the base's own clearance)
+    limits it, not the retracted gripper. above_dist: the nearest thing standing on the
+    table in the gripper's way; driving closer must keep it out from under the retracted
+    gripper."""
     need = -cup_y + past - offsets["c"]
     if edge_dist is None:
         if need <= max_ext:
             return 0.0, None
         return None, (f"cup is out of reach (needs {need:.2f} m, max {max_ext:.2f} m) and the "
                       f"table edge was not seen, so not driving closer")
-    floor = max(min_edge, offsets["c"] + retracted_tip + edge_margin)
+    tip = offsets["c"] + retracted_tip
+    floor = min_edge if over_edge_ok else max(min_edge, tip + edge_margin)
     if edge_dist < floor:
         least = floor - edge_dist
         for back in (least + margin, least):
@@ -319,6 +362,8 @@ def approach_distance(cup_y, offsets, edge_dist, min_edge, *, past=0.0, margin=0
     if need <= max_ext:
         return 0.0, None
     room = edge_dist - floor
+    if above_dist is not None:
+        room = min(room, above_dist - (tip + edge_margin))
     want, least = need - (max_ext - margin), need - max_ext
     if want <= room:
         return float(want), None
@@ -567,9 +612,14 @@ def measure_cup(img, depth, K_color, K_depth, T_base, T_cd, full=True, target=No
     if full:
         pts = to_base(backproject(depth, K_depth, step=2), R, t)
         top = estimate_table_top(pts, cup, radius)
-        edge = table_edge_distance(pts, cup[0], 0.3,
-                                   (top if top is not None else cup[2]) + 0.02)
+        ref = top if top is not None else cup[2]
+        edge = table_edge_distance(pts, cup[0], 0.3, ref + EDGE_ABOVE_TOP)
         out.update(table_top=top, edge=edge)
+        if o.get("gripper_bottom") is not None:
+            # things standing on the table in the retracted gripper's way down (not the
+            # cup); with that checked, the gripper may come down over the table edge
+            out.update(above=under_gripper(pts, cup, radius, ref, o["gripper_bottom"]),
+                       edge_top=ref + EDGE_ABOVE_TOP)
         if top is not None:
             out["cup_height"] = chosen["top"] - top
     return out

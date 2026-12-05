@@ -134,10 +134,11 @@ FIND_CUP = {
     "edge_distance": 0.55,
     "edge_tol": 0.03,
     # APPROACH (before REACH): a cup beyond the arm's reach (plan_reach's 0.50 m) makes the
-    # base turn to the table, drive closer, turn back and line up again. The table edge may
-    # come no closer to the base center than this (nor than the retracted gripper's
-    # clearance, ~0.47 m). 0 = never drive closer.
-    "approach_min_edge": 0.48,
+    # base turn to the table, drive closer, turn back and line up again. The nearest thing on
+    # the arm side at or below the table top may come no closer to the base center than this
+    # (the base reaches ~0.22 m from its center). The gripper's own limits are checked
+    # separately (P.approach_distance, plan_reach). 0 = never drive closer.
+    "approach_min_edge": 0.40,
     "approach_margin": 0.02,  # m of arm extension to leave spare when there is room
     "w_max": 0.3,  # rad/s, turning in place
     "w_min": 0.08,  # rad/s, slowest turn command that still turns the base

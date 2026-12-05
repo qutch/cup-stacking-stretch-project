@@ -75,7 +75,7 @@
     square_tries: 3
     edge_distance: 0.55
     edge_tol: 0.03
-    approach_min_edge: 0.48   # m: closest the table edge may come when driving closer to reach a cup
+    approach_min_edge: 0.40   # m: closest anything under the table edge may come to the base center (base reaches 0.22 m)
     approach_margin: 0.02
     w_max: 0.3
     w_min: 0.08

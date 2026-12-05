@@ -98,6 +98,20 @@ fi
 source "$WS/install/setup.bash"
 set -u
 
+# Use the running driver's ROS network setting: a terminal with ROS_LOCALHOST_ONLY=1
+# (~/stack_cups_logs/env.sh) cannot see a driver started without it, and the other way round
+# (check_interfaces then fails on every service, action and TF frame)
+driver_pid=$(pgrep -f "stretch_core/stretch_driver --ros-args" | head -1)
+if [[ -n $driver_pid && -r /proc/$driver_pid/environ ]]; then
+    driver_local=$(tr '\0' '\n' < "/proc/$driver_pid/environ" | sed -n 's/^ROS_LOCALHOST_ONLY=//p')
+    driver_local=${driver_local:-0}
+    if [[ ${ROS_LOCALHOST_ONLY:-0} != "$driver_local" ]]; then
+        echo "ROS_LOCALHOST_ONLY=$driver_local, as the running driver uses (this terminal had" \
+             "${ROS_LOCALHOST_ONLY:-it unset})"
+    fi
+    export ROS_LOCALHOST_ONLY=$driver_local
+fi
+
 CFG=${CFG:-$(ros2 pkg prefix --share stack_cups)/config/robot.yaml}
 if [[ ! -f $CFG ]]; then
     echo "no parameter file $CFG" >&2
@@ -162,8 +176,16 @@ check_robot() {  # the driver and camera are up, the robot is homed and not runs
         grep -v '^PASS' "$LOGS/check_interfaces.log" | tail -15 >&2
         return 1
     fi
-    if timeout 10 ros2 topic echo --once /is_homed 2>/dev/null | grep -q 'data: false'; then
+    local homed
+    homed=$(timeout 10 ros2 topic echo --once /is_homed 2>/dev/null)
+    if grep -q 'data: false' <<<"$homed"; then
         echo "the robot is not homed: ros2 service call /home_the_robot std_srvs/srv/Trigger" >&2
+        return 1
+    fi
+    if ! grep -q 'data: true' <<<"$homed"; then
+        # ros2's CLI daemon keeps the network setting it started with
+        echo "could not read /is_homed (if the robot is homed, the ros2 daemon may be on the" \
+             "other ROS_LOCALHOST_ONLY setting: ros2 daemon stop, then run this again)" >&2
         return 1
     fi
     if grep -q '/is_runstopped.*True' "$LOGS/check_interfaces.log"; then
