@@ -6,6 +6,7 @@ red cups standing upright, and blue tape marking the stacking area.
     ros2 launch stack_cups sim.launch.py cups:=single          # one loose cup (grasp tests)
     ros2 launch stack_cups sim.launch.py cups:=touching        # two loose cups rim to rim
     ros2 launch stack_cups sim.launch.py cups:=mixed           # 3 loose, 3 placed in the tape
+    ros2 launch stack_cups sim.launch.py cups:=far             # 3 rim down, 2 at the far end
     ros2 launch stack_cups sim.launch.py seed:=4               # random loose-cup layout
     ros2 launch stack_cups sim.launch.py scene:=default        # stretch_mujoco's own scene
     ros2 launch stack_cups sim.launch.py use_mujoco_viewer:=false   # faster, no window
@@ -81,7 +82,7 @@ def generate_launch_description():
                                description="task, default, or a path to an MJCF scene"),
          DeclareLaunchArgument("cups", default_value="upright",
                                choices=["upright", "pyramid", "single", "touching", "mixed",
-                                        "stack"]),
+                                        "stack", "far"]),
          DeclareLaunchArgument("face_down", default_value="false",
                                description="loose cups stand rim down (as on the robot)"),
          DeclareLaunchArgument("seed", default_value="",

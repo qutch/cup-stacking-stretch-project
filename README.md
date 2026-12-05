@@ -133,7 +133,9 @@ With `grasp:=true` it ends `[DONE] carrying the cup` in the task scene. It picks
 closest loose cup, skips red cups inside the tape, splits cups that touch, and then keeps
 to the same cup (roadmap 1.1). Test scenes: `sim.launch.py cups:=single` (one cup),
 `cups:=touching` (two cups rim to rim), `cups:=mixed` (three loose, three placed in the
-tape), `cups:=pyramid` (all placed: find_cup fails with "all ... inside the tape").
+tape), `cups:=pyramid` (all placed: find_cup fails with "all ... inside the tape"),
+`cups:=far` (3 cups rim down, two at the table's far end: from the tape after a placement,
+find_cup has to search 1.2-1.5 m along the table; `sim/run_stack_loop.sh --scene far`).
 
 Main parameters. `grasp`, `steps`, `step_confirm` and `show_windows` can be given to
 `find_cup.launch.py` as `name:=value`; `ros2 run stack_cups find_cup --ros-args -p name:=value`

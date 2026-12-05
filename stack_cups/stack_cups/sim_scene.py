@@ -46,6 +46,10 @@ SINGLE_CUP = LOOSE_CUPS[2]
 # cups:=mixed: three loose cups, plus three already placed in the tape (the pyramid's base)
 # cups:=stack: the demo's 3 cups for a 2-1 pyramid, rim down on the near side before the tape
 STACK_CUPS = LOOSE_CUPS[2:5]
+# cups:=far: 3 cups rim down, one beside the robot's start and two at the table's far (-x)
+# end, 1.2-1.5 m from where the robot stands at the tape: after placing the first cup,
+# find_cup has to find a cup that far away (real robot: it struggled to)
+FAR_CUPS = [LOOSE_CUPS[2], LOOSE_CUPS[0], LOOSE_CUPS[1]]
 ROOM = {"x0": -2.0, "x1": 3.0, "y0": -2.6, "y1": 1.4, "height": 0.5, "thickness": 0.05}
 # Asymmetric furniture so a 2D lidar map has features (an empty box room is symmetric)
 FURNITURE = [  # (x, y, half sizes)
@@ -210,8 +214,9 @@ def build_spec(cups="upright", seed=None, cup=None, face_down=False):
     """MjSpec of the Stretch robot plus the task scene. cups: "upright" (loose cups on
     the table), "pyramid" (a finished flipped 3-2-1 pyramid inside the tape) or
     "single" (one loose cup, for grasp tests), "touching" (two loose cups rim to rim),
-    "mixed" (three loose cups and the pyramid's base row placed in the tape) or "stack"
-    (the demo's three loose cups, always rim down). face_down: loose cups stand rim down
+    "mixed" (three loose cups and the pyramid's base row placed in the tape), "stack"
+    (the demo's three loose cups, always rim down) or "far" (three cups rim down, two of
+    them at the table's far end from the tape). face_down: loose cups stand rim down
     (on the robot they start that way, so they need no flip)."""
     import mujoco
     from stretch_mujoco.utils import default_robot_xml_path
@@ -302,8 +307,8 @@ def build_spec(cups="upright", seed=None, cup=None, face_down=False):
     else:
         if cups == "single":
             xy = [SINGLE_CUP]
-        elif cups == "stack":
-            xy, face_down = STACK_CUPS, True
+        elif cups in ("stack", "far"):
+            xy, face_down = (STACK_CUPS if cups == "stack" else FAR_CUPS), True
         elif cups == "touching":
             x, y = SINGLE_CUP
             xy = [(x, y), (x + cup["cup_rim_diameter"] + 0.001, y)]
@@ -359,7 +364,8 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", help="write the scene MJCF here")
     ap.add_argument("--cups", default="upright",
-                    choices=["upright", "pyramid", "single", "touching", "mixed", "stack"])
+                    choices=["upright", "pyramid", "single", "touching", "mixed", "stack",
+                             "far"])
     ap.add_argument("--seed", type=int, help="random loose-cup layout (default: fixed layout)")
     ap.add_argument("--check", action="store_true", help="simulate 3 s and report each cup")
     args = ap.parse_args()

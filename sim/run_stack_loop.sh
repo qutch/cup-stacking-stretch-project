@@ -7,9 +7,12 @@
 #   sim/run_stack_loop.sh --launch              # start the sim, run the loop, stop the sim
 #   sim/run_stack_loop.sh --launch --runs 4     # 4 full loops, a fresh sim for each
 #   sim/run_stack_loop.sh --build --launch      # rebuild stack_cups first
+#   sim/run_stack_loop.sh --launch --scene far  # two of the cups at the table's far end
 #
 # Options:
 #   --launch         start `sim.launch.py cups:=stack` (no window) and stop it afterwards
+#   --scene NAME     with --launch: the cups:= scene (default stack; far: two cups at the
+#                    table's far end from the tape)
 #   --viewer         with --launch: show the MuJoCo window (the sim then runs at ~0.8x)
 #   --runs N         full loops to run (needs --launch: each starts from a fresh scene)
 #   --cups N         cups per loop (default 3)
@@ -26,17 +29,18 @@ set -uo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WS=${WS:-$(cd "$SCRIPT_DIR/../../.." && pwd)}
 
-LAUNCH=0 VIEWER=0 RUNS=1 CUPS=3 BUILD=0 STEP_TIMEOUT=600 LOGS=""
+LAUNCH=0 VIEWER=0 SCENE=stack RUNS=1 CUPS=3 BUILD=0 STEP_TIMEOUT=600 LOGS=""
 while [[ $# -gt 0 ]]; do
     case $1 in
         --launch) LAUNCH=1 ;;
         --viewer) VIEWER=1 ;;
+        --scene) SCENE=$2; shift ;;
         --runs) RUNS=$2; shift ;;
         --cups) CUPS=$2; shift ;;
         --build) BUILD=1 ;;
         --step-timeout) STEP_TIMEOUT=$2; shift ;;
         --logs) LOGS=$2; shift ;;
-        -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -108,7 +112,7 @@ start_sim() {  # $1: log file
     fi
     local viewer=false
     [[ $VIEWER -eq 1 ]] && viewer=true
-    setsid ros2 launch stack_cups sim.launch.py cups:=stack use_mujoco_viewer:=$viewer \
+    setsid ros2 launch stack_cups sim.launch.py cups:="$SCENE" use_mujoco_viewer:=$viewer \
         >"$1" 2>&1 &
     SIM_PID=$!
     echo "sim starting (pid $SIM_PID, log $1)"
