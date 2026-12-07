@@ -116,6 +116,15 @@ FIND_CUP = {
     "tape_hue_max": 130,
     "tape_sat_min": 120,
     "tape_val_min": 60,
+    # m, the taped area's outer size (either order) and how far a measurement may be off
+    # it. 0 = no check. carry_to_stack's SQUARE and FIND_TAPE's last look use only
+    # measurements of the whole area: from far away, or with the tape at the edge of the
+    # view, part of it fits a rectangle of the wrong size and direction (robot: 0.49 x
+    # 0.03 m; 0.84 x 0.41 m). find_cup drops a tape rectangle bigger than this: the table's
+    # edge joined to a corner of the tape made a 0.74 x 0.75 m one over a loose cup.
+    "tape_length": 0.0,
+    "tape_width": 0.0,
+    "tape_size_tol": 0.06,
     # m, after the first measurement keep the cup nearest its last position (in odom);
     # none within this = lost
     "track_radius": 0.08,
@@ -228,13 +237,6 @@ CARRY = {
     # close to their median (the cup's max_spread is 1 cm: the real camera's samples of
     # the tape at ~0.9 m spread 1.5 cm)
     "tape_max_spread": 0.01,
-    # m, the taped area's outer size (either order) and how far a measurement may be off
-    # it. 0 = no check. SQUARE and FIND_TAPE's last look use only measurements of the whole
-    # area: from far away, or with the tape at the edge of the view, part of it fits a
-    # rectangle of the wrong size and direction (robot: 0.49 x 0.03 m; 0.84 x 0.41 m).
-    "tape_length": 0.0,
-    "tape_width": 0.0,
-    "tape_size_tol": 0.06,
     # m along the table: a tape farther than tape_far_x from the cup's line is first driven
     # to tape_near_x before squaring up (robot: squaring from 1.24 m read -9.2 and +9.9 deg
     # and lost the tape; from 0.4-0.9 m it worked). 0 = square from wherever it is.

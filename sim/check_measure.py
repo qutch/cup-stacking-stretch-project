@@ -57,10 +57,12 @@ def tape_report(step, out_dir):
             snap["T_cd"])
     patch, height = P.tape_surface(*args, tape_opts)
     rect = P.tape_rectangle(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
-                            snap["T_base"], snap["T_cd"], tape_opts)
+                            snap["T_base"], snap["T_cd"], tape_opts,
+                            (c["tape_length"], c["tape_width"], c["tape_size_tol"]))
     merged = P.merge_areas(patch, rect)
     print(f"tape patch (widest flat blue patch, at z {height}): {fmt_poly(patch)}", flush=True)
-    print(f"tape rectangle (fitted to the tape): {fmt_poly(rect)}", flush=True)
+    print(f"tape rectangle (fitted to the tape; none if bigger than tape_length x "
+          f"tape_width): {fmt_poly(rect)}", flush=True)
     print(f"taped area find_cup uses (hull of both): {fmt_poly(merged)}", flush=True)
     cups, red_mask = P.find_cups(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
                                  snap["T_base"], snap["T_cd"], red=red_opts,

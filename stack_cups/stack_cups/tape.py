@@ -124,6 +124,21 @@ def tape_patch(pts, min_points=MIN_POINTS, flat_tol=PLANE_TOL, cell=PATCH_CELL,
     return best, float(np.median(best[:, 2]))
 
 
+def _sides(found, length, width):
+    return (sorted((float(found["length"]), float(found["width"]))),
+            sorted((float(length), float(width))))
+
+
+def oversize(found, length, width, tol):
+    """Whether `found` (a locate_tape result with the tape) has a side more than `tol`
+    longer than the tape's (`length` x `width`, either order): it is the tape with other
+    blue joined to it. length or width 0 = no check (False)."""
+    if length <= 0.0 or width <= 0.0:
+        return False
+    seen, want = _sides(found, length, width)
+    return any(s > w + tol for s, w in zip(seen, want))
+
+
 def size_mismatch(found, length, width, tol):
     """Why `found` (a locate_tape result with the tape) is not the whole taped area, or
     None if its sides are each within `tol` of `length` x `width` (in either order).
@@ -134,11 +149,10 @@ def size_mismatch(found, length, width, tol):
     rectangle (0.82 x 0.29 m) is the tape with other blue joined to it."""
     if length <= 0.0 or width <= 0.0:
         return None
-    seen = sorted((float(found["length"]), float(found["width"])))
-    want = sorted((float(length), float(width)))
+    seen, want = _sides(found, length, width)
     if all(abs(s - w) <= tol for s, w in zip(seen, want)):
         return None
-    why = ("other blue is joined to it" if any(s > w + tol for s, w in zip(seen, want))
+    why = ("other blue is joined to it" if oversize(found, length, width, tol)
            else "only part of it is in view")
     return (f"the tape looks {found['length']:.2f} x {found['width']:.2f} m, not "
             f"{want[1]:.2f} x {want[0]:.2f} m (+/- {tol:.2f}): {why}")

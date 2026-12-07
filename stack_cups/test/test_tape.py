@@ -201,3 +201,20 @@ def test_the_rendered_tape_passes_its_own_size_check():
     size = (AREA["length"] + AREA["strip"], AREA["width"] + AREA["strip"])
     assert T.size_mismatch(m, *size, 0.03) is None
     assert T.size_mismatch(m, 0.80, 0.40, 0.03) is not None
+
+
+def test_oversize_only_for_a_side_longer_than_the_tape():
+    assert T.oversize({"length": 0.74, "width": 0.75}, 0.50, 0.39, 0.06)  # robot, Dec 7
+    assert T.oversize({"length": 0.82, "width": 0.29}, 0.50, 0.39, 0.06)
+    assert not T.oversize({"length": 0.21, "width": 0.39}, 0.50, 0.39, 0.06)  # part of it
+    assert not T.oversize({"length": 0.52, "width": 0.40}, 0.50, 0.39, 0.06)
+    assert not T.oversize({"length": 0.9, "width": 0.9}, 0.0, 0.0, 0.06)  # off
+
+
+def test_find_cup_drops_a_tape_rectangle_bigger_than_the_tape():
+    img, depth, R, t = render()
+    args = (img, depth, K, K, (R, t), (np.eye(3), np.zeros(3)))
+    size = (AREA["length"] + AREA["strip"], AREA["width"] + AREA["strip"], 0.03)
+    assert P.tape_rectangle(*args, size=size) is not None
+    assert P.tape_rectangle(*args, size=(0.30, 0.20, 0.03)) is None  # it is bigger
+    assert P.tape_rectangle(*args, size=(0.80, 0.60, 0.03)) is not None  # part: kept

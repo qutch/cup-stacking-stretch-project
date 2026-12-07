@@ -483,12 +483,14 @@ def tape_area(depth, K_depth, img, K_color, T_base, T_cd, opts=None, min_pts=30)
     return area
 
 
-def tape_rectangle(img, depth, K_color, K_depth, T_base, T_cd, opts=None):
+def tape_rectangle(img, depth, K_color, K_depth, T_base, T_cd, opts=None, size=None):
     """The rectangle fitted to the tape (tape.locate_tape, as carry_to_stack and place_cup
-    find it) as 4x2 float32 base_link xy, or None when it is not found."""
+    find it) as 4x2 float32 base_link xy, or None when it is not found. size: (length,
+    width, tol) of the tape: a rectangle bigger than that is None (tape.oversize). A
+    smaller one is kept: it is part of the tape, e.g. with the rest out of view."""
     from stack_cups import tape as TP  # tape.py imports this module
     found = TP.locate_tape(img, depth, K_color, K_depth, T_base, T_cd, colour=opts)
-    if "tape" not in found:
+    if "tape" not in found or (size is not None and TP.oversize(found, *size)):
         return None
     return np.asarray(found["corners"], dtype=np.float32).reshape(-1, 2)
 
@@ -600,7 +602,8 @@ def measure_cup(img, depth, K_color, K_depth, T_base, T_cd, full=True, target=No
         # pyramid was then taken for a loose one and picked (real robot)
         area = merge_areas(
             tape_area(depth, K_depth, img, K_color, T_base, T_cd, o.get("tape")),
-            tape_rectangle(img, depth, K_color, K_depth, T_base, T_cd, o.get("tape")))
+            tape_rectangle(img, depth, K_color, K_depth, T_base, T_cd, o.get("tape"),
+                           o.get("tape_size")))
     chosen, why = choose_cup(cups, area, target, o.get("track_radius", 0.08),
                              o.get("max_out"))
     out["tape_area"] = area

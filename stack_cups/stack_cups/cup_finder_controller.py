@@ -126,6 +126,7 @@ class FindCup(Task):
             "ignore_taped": c["ignore_taped"],
             "tape": {"hue_min": c["tape_hue_min"], "hue_max": c["tape_hue_max"],
                      "sat_min": c["tape_sat_min"], "val_min": c["tape_val_min"]},
+            "tape_size": (c["tape_length"], c["tape_width"], c["tape_size_tol"]),
             "track_radius": c["track_radius"],
             "max_out": c["cup_max_out"],
             "split": {"min_rise": c["split_min_rise"]},
