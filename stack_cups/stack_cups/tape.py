@@ -21,6 +21,13 @@ PATCH_CELL = 0.03  # m: grid cell for joining blue points into patches
 PATCH_BRIDGE = 0.15  # m: patches this close (each side of a gap) are one, e.g. the tape
 # cut in two by the cup in the gripper
 MIN_SIDE = 0.12  # m: a taped area's shorter side is at least this (else other blue)
+# A part of the blue points (before bridging) narrower than LINE_WIDTH and at least
+# LINE_LENGTH long is a line, not tape: the table's edge banding on stretch-re2-2204 passes
+# the tape colour, 0.009-0.010 m wide and 0.3-0.37 m long, 12 cm from the tape at its
+# height, and bridged into it made a 0.81 x 0.33 m "tape" over a loose cup. A strip of tape
+# is 0.025 m (sim) to ~0.05 m (robot) wide.
+LINE_WIDTH = 0.015
+LINE_LENGTH = 0.10
 
 
 def fold_direction(angle):
@@ -58,6 +65,27 @@ def tape_points(img, depth, K_color, K_depth, T_base, T_cd, step=2, colour=None)
     return P.to_base(pts[on_blue], *T_base), mask
 
 
+def drop_lines(pts, cell=PATCH_CELL, width=LINE_WIDTH, length=LINE_LENGTH):
+    """`pts` (Nx3) without the parts (joined in `cell`-sized steps, no bridging) that are
+    thin lines: narrower than `width` and at least `length` long (see LINE_WIDTH)."""
+    if len(pts) == 0:
+        return pts
+    ij = np.floor((pts[:, :2] - pts[:, :2].min(axis=0)) / cell).astype(int)
+    grid = np.zeros(ij.max(axis=0) + 1, np.uint8)
+    grid[ij[:, 0], ij[:, 1]] = 1
+    n, labels = cv2.connectedComponents(grid, connectivity=8)
+    part = labels[ij[:, 0], ij[:, 1]]
+    keep = np.ones(len(pts), bool)
+    for k in range(1, n):
+        sel = part == k
+        if sel.sum() < 3:
+            continue
+        _, (w, h), _ = cv2.minAreaRect(pts[sel, :2].astype(np.float32))
+        if min(w, h) < width and max(w, h) >= length:
+            keep[sel] = False
+    return pts[keep]
+
+
 def tape_patch(pts, min_points=MIN_POINTS, flat_tol=PLANE_TOL, cell=PATCH_CELL,
                bridge=PATCH_BRIDGE):
     """The tape's points out of all tape-blue points: (points, height) or (None, why).
@@ -68,10 +96,12 @@ def tape_patch(pts, min_points=MIN_POINTS, flat_tol=PLANE_TOL, cell=PATCH_CELL,
     2 x `bridge`, so the tape stays one patch where the held cup hides part of it), and
     take the patch spread over the largest area. On the real robot a jacket behind the table made up
     30,000 of 31,000 blue pixels: around their median height, the "tape" was the jacket,
-    and its center moved 15-77 cm from frame to frame."""
+    and its center moved 15-77 cm from frame to frame. Thin lines (see LINE_WIDTH) are
+    left out before bridging."""
     levels, counts = np.unique(np.round(pts[:, 2] / 0.01), return_counts=True)
     z = float(levels[np.argmax(counts)] * 0.01)
     flat = pts[np.abs(pts[:, 2] - z) < flat_tol]
+    flat = drop_lines(flat, cell)
     if len(flat) < min_points:
         return None, f"only {len(flat)} blue points at one height ({z:.3f} m)"
     ij = np.floor((flat[:, :2] - flat[:, :2].min(axis=0)) / cell).astype(int)

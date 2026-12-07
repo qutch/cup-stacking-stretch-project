@@ -34,11 +34,12 @@ def camera_rotation(pan=-math.pi / 2, tilt=math.radians(40)):
 
 
 def render(area=AREA, pan=-math.pi / 2, tilt=math.radians(40), occluder=None, person=None,
-           note=None):
+           note=None, line=None):
     """(bgr image, depth in meters, R, t). occluder: (u0, u1) image columns covered by
     something red 0.3 m in front of the camera (like the cup in the gripper). person:
     (y, x0, x1, z0, z1), an upright blue panel facing the robot behind the table (a dark
-    blue jacket). note: (x0, x1, y0, y1), a small filled blue square on the table."""
+    blue jacket). note: (x0, x1, y0, y1), a small filled blue square on the table. line:
+    (x0, x1, y, width), a thin blue line along x on the table (its edge banding)."""
     R = camera_rotation(pan, tilt)
     fx, fy, cx, cy = K[0], K[4], K[2], K[5]
     vs, us = np.mgrid[0:H, 0:W]
@@ -63,6 +64,9 @@ def render(area=AREA, pan=-math.pi / 2, tilt=math.radians(40), occluder=None, pe
     if note is not None:
         x0, x1, y0, y1 = note
         img[table & (px > x0) & (px < x1) & (py > y0) & (py < y1)] = BLUE
+    if line is not None:
+        x0, x1, y, width = line
+        img[table & (px > x0) & (px < x1) & (np.abs(py - y) < width / 2)] = BLUE
     if person is not None:
         y, x0, x1, z0, z1 = person
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -151,6 +155,20 @@ def test_blue_clothes_behind_the_table_are_not_the_tape():
     assert m["tape"][0] == pytest.approx(AREA["x"], abs=0.01)
     assert m["tape"][1] == pytest.approx(AREA["y"], abs=0.01)
     assert m["tape"][2] == pytest.approx(TABLE_Z, abs=0.01)
+
+
+def test_the_tables_blue_edge_line_is_not_part_of_the_tape():
+    # Real robot (stretch-re2-2204): the table's near edge banding passes the tape colour,
+    # 1 cm wide and 0.3 m long, 12 cm from the tape at its height. Joined to the tape it
+    # made a 0.81 x 0.33 m rectangle that covered a loose cup ("all 1 red cups are inside
+    # the tape"). Here the line is 12 cm off the tape's end, at its near side.
+    near = AREA["y"] + AREA["width"] / 2 + AREA["strip"] / 2  # the tape's side nearest
+    x_end = AREA["x"] - AREA["length"] / 2 - AREA["strip"] / 2
+    m = locate(line=(x_end - 0.12 - 0.33, x_end - 0.12, near + 0.03, 0.01))
+    assert "why" not in m, m.get("why")
+    assert m["length"] == pytest.approx(AREA["length"] + AREA["strip"], abs=0.02)
+    assert m["width"] == pytest.approx(AREA["width"] + AREA["strip"], abs=0.02)
+    assert m["tape"][:2] == pytest.approx([AREA["x"], AREA["y"]], abs=0.01)
 
 
 def test_a_small_blue_note_alone_is_not_a_taped_area():
