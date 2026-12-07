@@ -54,6 +54,11 @@ STEPS = ("localize", "navigate", "find_tape", "square", "align")
 PAN_LIMITS, TILT_LIMITS = (-3.9, 1.5), (-1.4, 0.4)  # inside the head joints' ranges
 CARRY_POSE_TOL = 0.2  # rad, wrist pitch and roll of the carry pose (level) within this
 TAPE_RECENTER_LOOKS, TAPE_RECENTER_TOL = 3, 0.02  # FIND_TAPE: looks again, m it may move
+# m: with the tape's place known from the last carry (one stack_pyramid run), blue
+# farther than this from it is not the tape (robot, Dec 7: the stools behind the table,
+# 1.2 x 1.1 m at 0.55-0.58 m high, 1.45 m behind, while the tape was 1.07 m ahead). The
+# center of a part of the tape is at most ~0.25 m from the whole one's.
+KNOWN_TAPE_TOL = 0.3
 SQUARE_MAX_TURN = 0.35  # rad per SQUARE turn (Nav2 stops within 0.25 rad of its goal)
 
 
@@ -158,6 +163,14 @@ class CarryToStack(Task):
             why = TP.size_mismatch(m, c["tape_length"], c["tape_width"], c["tape_size_tol"])
             if why is not None:
                 return {"why": why, "img": m["img"], "mask": m["mask"]}
+        known, pose = getattr(self, "tape_odom", None), self.odom_pose()
+        if known is not None and pose is not None and "tape" in m:
+            at = M.base_to_odom(m["tape"][:2], pose)
+            off = float(np.hypot(*(at - known["center"])))
+            if off > KNOWN_TAPE_TOL:
+                return {"why": f"blue at odom ({at[0]:+.2f}, {at[1]:+.2f}) is {off:.2f} m from "
+                               f"where the last carry saw the tape", "img": m["img"],
+                        "mask": m["mask"]}
         return m
 
     def look_at_tape(self, pan=None):
@@ -195,7 +208,9 @@ class CarryToStack(Task):
         if "pose" not in m or TP.oversize(m, c["tape_length"], c["tape_width"],
                                           c["tape_size_tol"]):
             return
-        self.tape_odom = M.poly_to_odom(m["corners"], m["pose"])
+        corners = M.poly_to_odom(m["corners"], m["pose"])
+        self.tape_odom = {"corners": corners, "center": corners.mean(axis=0),
+                          "z": float(m["tape"][2])}
 
     def describe(self, m, offs):
         t = m["tape"]
@@ -309,7 +324,10 @@ class CarryToStack(Task):
         self.set_phase("FIND_TAPE", "pointing the head at the stacking area")
         pans = [float(self.cfg["tape_head_pan"])] + [float(p) for p in self.cfg["tape_search_pans"]]
         m = None
-        for i, pan in enumerate(pans):
+        known = getattr(self, "tape_odom", None)
+        if known is not None:
+            m = self.look_where_tape_was(known, offs)
+        for i, pan in enumerate(pans if m is None else []):
             if i:
                 self.log(f"[FIND_TAPE] no tape in view at head pan {pans[i - 1]:+.2f} "
                          f"({self.camera.last_miss}); looking at {pan:+.2f}")
@@ -319,11 +337,17 @@ class CarryToStack(Task):
         if m is None:
             raise RuntimeError(f"no tape found at head pans "
                                f"{', '.join(f'{p:+.2f}' for p in pans)}: {self.camera.last_miss}")
-        m, settled = self.settle_on_tape(m)
+        m, settled, whole = self.settle_on_tape(m)
         c = self.cfg
         dx = float(m["tape"][0] - offs["x"])
         far = c["tape_far_x"] > 0.0 and abs(dx) > c["tape_far_x"]
         if far or (not settled and c["tape_far_x"] > 0.0 and abs(dx) > c["tape_near_x"]):
+            if not whole and c["tape_length"] > 0.0:
+                # only the first look, which may be anything blue: do not drive on it
+                # (robot, Dec 7: the stools behind the table, then a 1 m drive away from
+                # the tape)
+                raise RuntimeError(f"no whole view of the tape to drive toward: "
+                                   f"{self.camera.last_miss}")
             # From far along the table the tape is seen at a low angle and in part: on the
             # robot, from 1.24 m, SQUARE read -9.2 then +9.9 deg and lost the tape
             dist = dx - math.copysign(c["tape_near_x"], dx)
@@ -338,7 +362,7 @@ class CarryToStack(Task):
             if m is None:
                 raise RuntimeError(f"lost the tape after driving toward it: "
                                    f"{self.camera.last_miss}")
-            m, settled = self.settle_on_tape(m)
+            m, settled, _ = self.settle_on_tape(m)
         if not settled:
             if c["tape_length"] > 0.0:
                 raise RuntimeError(f"no steady view of the whole tape after "
@@ -347,15 +371,43 @@ class CarryToStack(Task):
         self.log(f"[FIND_TAPE] {self.describe(m, offs)}")
         return m
 
+    def look_where_tape_was(self, known, offs):
+        """With the tape's place known from the last carry (odom, one stack_pyramid run):
+        drive to tape_near_x from it if it is farther than tape_far_x (by odometry, before
+        looking: from 1.07 m only one strip of it was in view), then point the head at it
+        and look. Returns the look, or None (then FIND_TAPE searches by head pan)."""
+        c = self.cfg
+        pose = self.odom_pose()
+        if pose is None:
+            return None
+        center = known["center"]
+        dx = float(M.odom_to_base(center, pose)[0] - offs["x"])
+        self.log(f"[FIND_TAPE] the last carry left the tape at odom ({center[0]:+.2f}, "
+                 f"{center[1]:+.2f}): {dx * 100:+.0f} cm from the cup's line")
+        if c["tape_far_x"] > 0.0 and abs(dx) > c["tape_far_x"]:
+            dist = dx - math.copysign(c["tape_near_x"], dx)
+            self.log(f"[FIND_TAPE] driving {dist * 100:+.0f} cm toward it before looking")
+            moved = self.drive_by(dist, v_max=c["v_max"], v_min=c["v_min"], decel=c["decel"],
+                                  tol=c["drive_tol"])
+            self.log(f"[FIND_TAPE] drove {moved * 100:+.1f} cm")
+            self.check_cup("while driving toward the tape")
+        self.tape_at = np.array([center[0], center[1], known["z"]])
+        m = self.tape_fresh(check_size=False)
+        if m is None:
+            self.log(f"[FIND_TAPE] not there ({self.camera.last_miss}); searching by head pan")
+            self.tape_at = None
+        return m
+
     def settle_on_tape(self, m):
         """Look again with the head on the tape's center until two looks agree, using only
         looks at the whole taped area (tape_length x tape_width). Returns the last whole
-        look (or m if there was none) and whether two looks agreed.
+        look (or m if there was none), whether two looks agreed and whether there was a
+        whole look.
 
         A tape near the edge of the view is seen only in part (on the robot: 0.14 x 0.28 m
         of a 0.40 x 0.26 m area, its edge read 34 deg off), and its center moves as more of
         it comes into view."""
-        last = m
+        last, whole = m, False
         for _ in range(TAPE_RECENTER_LOOKS):
             again = self.tape_fresh()
             if again is None:
@@ -364,12 +416,12 @@ class CarryToStack(Task):
                 continue
             moved = float(np.hypot(*(np.asarray(again["tape"][:2])
                                      - np.asarray(last["tape"][:2]))))
-            last = again
+            last, whole = again, True
             if moved < TAPE_RECENTER_TOL:
-                return last, True
+                return last, True, True
             self.log(f"[FIND_TAPE] the center moved {moved * 100:.1f} cm with the head on it "
                      f"(area {again['length']:.2f} x {again['width']:.2f} m); looking again")
-        return last, False
+        return last, False, whole
 
     def square(self, m, offs):
         self.set_phase("SQUARE", "turning parallel to the tape's edge")

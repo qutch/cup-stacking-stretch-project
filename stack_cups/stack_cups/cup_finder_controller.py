@@ -87,7 +87,7 @@ class FindCup(Task):
         self.camera = camera or HeadCamera(self.robot)
         known = getattr(self, "tape_odom", None)
         if known is not None:
-            lo, hi = known.min(axis=0), known.max(axis=0)
+            lo, hi = known["corners"].min(axis=0), known["corners"].max(axis=0)
             self.log(f"[START] cups inside the taped area the last carry saw (odom x "
                      f"{lo[0]:+.2f}..{hi[0]:+.2f}, y {lo[1]:+.2f}..{hi[1]:+.2f}) are placed, "
                      f"also when the tape is out of view")
@@ -140,7 +140,7 @@ class FindCup(Task):
         grasp = self.lookup(BASE_FRAME, GRASP_FRAME)
         known = getattr(self, "tape_odom", None)  # set by carry_to_stack (one run)
         if known is not None and pose is not None and c["ignore_taped"]:
-            opts["known_tape"] = M.poly_to_base(known, pose).astype(np.float32)
+            opts["known_tape"] = M.poly_to_base(known["corners"], pose).astype(np.float32)
         if grasp is not None:  # the retracted gripper's lowest point, for P.under_gripper
             opts["gripper_bottom"] = float(grasp[1][2]) - P.GRIPPER_BELOW
         return P.measure_cup(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
