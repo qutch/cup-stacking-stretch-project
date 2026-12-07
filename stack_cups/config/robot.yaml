@@ -48,10 +48,11 @@
     gripper_effort_rise: 8.0  # verify: a 4-cup stack stalled the fingers at effort -54.8
     grasp_min_open: 0.05
     gripper_step: 0.025
-    # finger units/s, 0 = in gripper_steps. Steps took ~0.75 s per 0.025 (5-6 s to the cup);
-    # at 0.15 the ~0.17 of free travel takes ~1.2 s, and the ~0.1-0.15 s it takes to see
-    # the effort rise lets the fingers go ~0.02 past the touch: no more than one step did
-    gripper_close_speed: 0.15
+    # finger units/s, 0 = in gripper_steps. Steps took ~0.75 s per 0.025 (5-6 s to the cup)
+    # and placed 3 cups in 298.7 s (Dec 7). The one-move close at 0.15 failed on its first
+    # robot run (it crushed the cup, then held short of it; fixed in grip.py, not yet run):
+    # 0 until it passes. Try it with run_stack_loop_robot.sh --gripper-speed 0.1
+    gripper_close_speed: 0.0
     grasp_check_lift: 0.08      # > grasp point to cup top
     grasp_slip_tol: 0.01
     carry_clearance: 0.05

@@ -31,7 +31,7 @@
 #   --gripper-speed S
 #                     gripper_close_speed (finger units/s): close the gripper in one move
 #                     at this speed, stopping at contact; 0 = the old step-by-step close
-#                     (default: the config's value, robot.yaml 0.15)
+#                     (default: the config's value, robot.yaml 0.0)
 #   --no-confirm      run without stopping before each step (step_confirm:=false); by
 #                     default robot.yaml's step_confirm is kept
 #   --windows         show find_cup's camera and red-mask windows

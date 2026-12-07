@@ -141,3 +141,45 @@ def test_rate_and_free_effort():
         w.add(t, p, free_effort(i))
     assert w.rate() == pytest.approx(30.0)
     assert -3.7 <= w.free_effort() <= -1.7
+
+
+def test_the_effort_settling_after_a_start_up_surge_is_not_contact():
+    # Robot, attempt 2 of cup 1: the surge lasted into the reference (-11.7), the effort
+    # then settled to -3.4 on air, and |-3.4 - -11.7| > 8 counted as a touch at +0.187: it
+    # held well short of the cup. Settling is pressing less, not more.
+    samples = []
+    for i, (t, p) in enumerate(closing()):
+        travel = 0.243 - p
+        effort = -11.7 if travel < 0.06 else (-13.5 if p < 0.08 else free_effort(i))
+        samples.append((t, p, effort))
+    w = watch()
+    i, out = feed(w, samples)
+    assert out["contact"] is True and out["pos"] < 0.08
+    assert -3.7 <= w.free_effort() <= -1.7  # the grasp check compares the hold with it
+
+
+def test_an_effort_that_presses_less_is_never_contact():
+    samples = [(t, p, -2.9 if 0.243 - p < 0.1 else +9.0) for t, p in closing()]
+    i, out = feed(watch(), samples)
+    assert out["contact"] is False and out["why"] == "reached closed"
+
+
+def test_touch_is_where_the_effort_first_rose_not_where_it_was_decided():
+    # Robot, attempt 1 of cup 1: decided at +0.052, but the cup was touched near +0.07; the
+    # hold from +0.052 crushed it. A slow rise: -6 from +0.075, -9 from +0.065, -12 after.
+    samples = []
+    for i, (t, p) in enumerate(closing()):
+        effort = (free_effort(i) if p > 0.075 else -6.0 if p > 0.065
+                  else -9.0 if p > 0.055 else -12.0)
+        samples.append((t, p, effort))
+    i, out = feed(watch(), samples)
+    assert out["contact"] is True
+    assert out["pos"] <= 0.055
+    assert 0.07 <= out["touch"] <= 0.075
+
+
+def test_trace_lists_every_sample():
+    w = watch()
+    w.add(0.0, 0.243, -2.0)
+    w.add(DT, 0.238, None)
+    assert w.trace() == "+0.243/-2.0 +0.238/-"
