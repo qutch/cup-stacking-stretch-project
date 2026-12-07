@@ -80,3 +80,38 @@ def odom_to_base(p_xy, pose):
     c, s = np.cos(yaw), np.sin(yaw)
     dx, dy = float(p_xy[0]) - x, float(p_xy[1]) - y
     return np.array([c * dx + s * dy, -s * dx + c * dy])
+
+
+def poly_to_odom(poly, pose):
+    """A polygon's corners (Nx2 xy) in base_link -> in odom, given the base pose."""
+    return np.array([base_to_odom(p, pose) for p in np.asarray(poly, dtype=float)])
+
+
+def poly_to_base(poly, pose):
+    """A polygon's corners (Nx2 xy) in odom -> in base_link, given the base pose."""
+    return np.array([odom_to_base(p, pose) for p in np.asarray(poly, dtype=float)])
+
+
+LINEAR_JOINTS = ("joint_lift", "wrist_extension", "joint_arm")
+HEAD_JOINTS = ("joint_head_pan", "joint_head_tilt")
+ARM_JOINTS = ("wrist_extension", "joint_arm")
+
+
+def speed_limited(pose, rcfg):
+    """`pose` with (position, speed, acceleration) per joint, acceleration twice the
+    speed, if max_joint_speed_m and max_joint_speed_rad are both > 0; else unchanged.
+    Head joints use max_head_speed_rad and the arm max_arm_speed_m when those are > 0."""
+    lin, rot = rcfg["max_joint_speed_m"], rcfg["max_joint_speed_rad"]
+    if lin <= 0.0 or rot <= 0.0:
+        return pose
+    head, arm = rcfg.get("max_head_speed_rad", 0.0), rcfg.get("max_arm_speed_m", 0.0)
+    out = {}
+    for joint, x in pose.items():
+        if joint in HEAD_JOINTS and head > 0.0:
+            v = head
+        elif joint in ARM_JOINTS and arm > 0.0:
+            v = arm
+        else:
+            v = lin if joint in LINEAR_JOINTS else rot
+        out[joint] = (float(x), v, 2.0 * v)
+    return out

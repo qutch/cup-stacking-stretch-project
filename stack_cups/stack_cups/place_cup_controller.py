@@ -13,23 +13,28 @@ from stack_cups import tape as TP
 from stack_cups.align import align_arm
 from stack_cups.head_camera import HeadCamera
 from stack_cups.robot import CupRobot, StopRequested, exit_process
+from stack_cups.task import apply_overrides, Task
 
 BASE_FRAME = "base_link"
 GRASP_FRAME = "link_grasp_center"
 ROLL_LIMITS = (-math.pi, math.pi)
 
 
-class PlaceCup(CupRobot):
-    def __init__(self):
-        super().__init__()
+class PlaceCup(Task):
+    name = "place_cup"
+
+    def __init__(self, robot):
+        super().__init__(robot)
         self.phase = "START"
         self.t_start = None
 
-    def start(self, name="place_cup"):
-        super().start(name)
-        self.cfg = {k: self.param(k, v) for k, v in
-                    {**params.CUP, **params.FIND_CUP, **params.PLACE_CUP}.items()}
-        self.camera = HeadCamera(self)
+    def setup(self, camera=None, **overrides):
+        """Read the parameters (`overrides` replace some, as stack_pyramid does) and
+        use `camera`, or a new HeadCamera. The robot must be started."""
+        cfg = {k: self.param(k, v) for k, v in
+               {**params.CUP, **params.FIND_CUP, **params.PLACE_CUP}.items()}
+        self.cfg = apply_overrides(cfg, overrides)
+        self.camera = camera or HeadCamera(self.robot)
 
     def log(self, text):
         self.get_logger().info(text)
@@ -72,7 +77,8 @@ class PlaceCup(CupRobot):
         # so the patch was only part of the tape, its center and so every spot moved, and
         # the next run did not see the placed cup in its spot (sim: put the next cup on it)
         tape = TP.locate_tape(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
-                              snap["T_base"], snap["T_cd"], colour=tape_opts)
+                              snap["T_base"], snap["T_cd"], colour=tape_opts,
+                              size=(self.cfg["tape_length"], self.cfg["tape_width"]))
         if "tape" not in tape:
             raise RuntimeError(f"stacking tape is not visible: {tape.get('why')}")
         area = np.asarray(tape["corners"], dtype=np.float32)
@@ -319,16 +325,18 @@ class PlaceCup(CupRobot):
 
 
 def main():
-    node = PlaceCup()
+    robot = CupRobot()
+    node = PlaceCup(robot)
     try:
-        node.start("place_cup")
+        robot.start(node.name)
+        node.setup()
         node.run()
     except KeyboardInterrupt:
-        if hasattr(node, "cmd_vel_pub"):
+        if hasattr(robot, "cmd_vel_pub"):
             node.get_logger().error("STOP: Ctrl+C")
     finally:
-        if hasattr(node, "cmd_vel_pub"):
-            node.safe_stop()
+        if hasattr(robot, "cmd_vel_pub"):
+            robot.safe_stop()
     exit_process(0 if node.phase == "DONE" else 1)
 
 

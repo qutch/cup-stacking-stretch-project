@@ -24,6 +24,8 @@
     wrist_yaw_offset: 0.0
     max_joint_speed_m: 0.0    # the sim ignores joint speeds
     max_joint_speed_rad: 0.0
+    max_head_speed_rad: 0.0
+    max_arm_speed_m: 0.0
     step_confirm: false
 
     # ---------------------------------------------------------------- find_cup
@@ -44,6 +46,7 @@
     gripper_effort_rise: 0.0  # the sim reports no gripper effort
     grasp_min_open: 0.05
     gripper_step: 0.05
+    gripper_close_speed: 0.0  # in gripper_steps
     grasp_check_lift: 0.08      # > grasp point to cup top
     grasp_slip_tol: 0.01
     carry_clearance: 0.05
@@ -55,6 +58,7 @@
     red_min_area: 100
     ignore_taped: true
     cup_max_out: 1.2          # m out on the arm side: farther is out of reach
+    pick_max_along: 0.0       # m ahead/behind: farther is not driven to (0 = no limit)
     tape_hue_min: 95         # the sim tape is blue
     tape_hue_max: 130
     tape_sat_min: 120
@@ -123,7 +127,14 @@
     tape_head_pan: -1.2
     tape_head_tilt: -0.7
     tape_search_pans: [-0.8, -0.4, -1.6, -2.0, -2.4]
+    tape_search_out: 0.0      # 0: tape_head_tilt at every pan
+    tape_search_z: 0.73
     tape_max_spread: 0.01
+    tape_length: 0.0          # 0: no size check
+    tape_width: 0.0
+    tape_size_tol: 0.06
+    tape_far_x: 0.0           # 0: square from wherever the tape is
+    tape_near_x: 0.5
     tape_square_tol: 0.02
     tape_square_tries: 5
     w_decel: 0.5
@@ -145,3 +156,7 @@
     stack_flip_lift: 0.95
     place_flip: true
     place_release_open: 1.0      # 1.0: open to gripper_open (sim)
+
+    # ---------------------------------------------------------------- stack_pyramid
+    pyramid_cups: 3
+    pyramid_first_cup: 1

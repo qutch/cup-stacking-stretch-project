@@ -145,10 +145,12 @@ sets any parameter.
 |---|---|---|---|
 | `steps` | `all` | `all` | Run only these steps: any of `aim_head,ready,align,reach,carry` (`carry` needs `grasp`) |
 | `grasp` | `false` | `false` | Close the gripper at the end |
+| `gripper_close_speed` | `0.0` | `0.0` (try `0.1`) | Close the gripper in one move at this speed (finger units/s), watching for contact as it goes; `0.0`: in `gripper_step`s |
 | `step_confirm` | `false` | `true` | Before each step, wait for Enter or `/stack_cups/continue` |
 | `show_windows` | `true` | `true` | Show the camera and red-mask debug windows |
 | `max_base_speed` | `0.3` | `0.1` | Base speed cap, m/s |
 | `max_joint_speed_m`, `max_joint_speed_rad` | off | `0.05`, `0.3` | Lift/arm (m/s) and head/wrist (rad/s) speed caps |
+| `max_head_speed_rad`, `max_arm_speed_m` | off | `1.0`, `0.14` | Faster caps for the head camera and the arm (0 = use the two above) |
 | `cup_height`, `cup_rim_diameter`, ... | 16 oz cup | 16 oz cup | Cup size (placeholder until the real cups are measured) |
 
 Every parameter, with comments, is in `stack_cups/config/sim.yaml` and `robot.yaml`; the
@@ -182,13 +184,32 @@ verification. Each invocation places at most one cup.
 Cups start rim down, so `place_flip:=false` skips the flip. Per cup: `find_cup` picks up
 the closest loose cup, `carry_to_stack` parks at the tape, `place_cup` puts it in the next
 position. In the sim, `cups:=stack` has the demo's 3 cups rim down on the near side of the
-table (`face_down:=true` stands the loose cups of the other scenes rim down too):
+table (`face_down:=true` stands the loose cups of the other scenes rim down too).
+
+`stack_pyramid` runs all three steps for every cup in one process, on one node. Run as
+separate processes, each step spent 14-20 s in the sim starting Python, importing OpenCV
+and ROS, connecting to the driver and waiting for the camera, TF and odometry: about 45 s
+of every cup. It sets `grasp:=true`, `hold_windows:=false`,
+`carry_steps:=find_tape,square,align` and `place_flip:=false` for the steps itself, and
+stops at the first step that does not end DONE, with the cup to carry on from
+(`pyramid_first_cup`). Each log line names its step (`[stack_pyramid.find_cup]`), and
+`[PYRAMID]` lines give each step's and each cup's time. The carry's last look at the tape
+is kept (in odom) for the next cup: `find_cup` counts the cups inside it as placed even
+with the tape out of view, and `carry_to_stack` drives toward it and looks there first,
+ignoring blue more than 0.3 m from it. `sim/run_stack_loop.sh` and
+`robot/run_stack_loop_robot.sh` run it with their checks and a log per run.
 
 ```bash
 export MUJOCO_GL=osmesa      # in a VM: without it the sim's depth is broken
 ros2 launch stack_cups sim.launch.py cups:=stack use_mujoco_viewer:=false
 CFG=$(ros2 pkg prefix --share stack_cups)/config/sim.yaml
-# then three times:
+ros2 run stack_cups stack_pyramid --ros-args --params-file $CFG -p show_windows:=false
+ros2 run stack_cups stack_pyramid --ros-args --params-file $CFG -p pyramid_first_cup:=2  # carry on
+```
+
+The steps also still run on their own, one step at a time:
+
+```bash
 ros2 run stack_cups find_cup --ros-args --params-file $CFG -p show_windows:=false -p grasp:=true
 ros2 run stack_cups carry_to_stack --ros-args --params-file $CFG -p carry_steps:=find_tape,square,align
 ros2 run stack_cups place_cup --ros-args --params-file $CFG -p place_flip:=false
@@ -302,8 +323,11 @@ Differences between the real robot and the sim (roadmap 0.3, from the two driver
 
 | File (`stack_cups/stack_cups/`) | What it is |
 |---|---|
-| `cup_finder_controller.py` | The `find_cup` node: the phases below |
-| `carry_to_stack.py` | The `carry_to_stack` node (task 2): see [Carrying a cup to the stacking area](#carrying-a-cup-to-the-stacking-area) |
+| `cup_finder_controller.py` | The `find_cup` step: the phases below |
+| `carry_to_stack.py` | The `carry_to_stack` step (task 2): see [Carrying a cup to the stacking area](#carrying-a-cup-to-the-stacking-area) |
+| `place_cup_controller.py` | The `place_cup` step (task 4) |
+| `stack_pyramid.py` | The `stack_pyramid` node: the three steps for every cup, in one process (see [The 2-1 pyramid](#the-2-1-pyramid-cups-rim-down-the-demo)) |
+| `task.py` | `Task`: a step that runs on a shared `CupRobot` node. A process can make only one `HelloNode`, so the steps are not nodes themselves; a step reads what it does not have (`self.move`, `self.now`, ...) from the robot. Each step's `main()` makes a robot for it when run on its own |
 | `nav.py` | `Nav2`: AMCL's initial pose, Nav2 goals and Nav2's robot outline, from any `CupRobot` node |
 | `tape.py`, `carry.py` | Task 2's math, with no ROS: the taped area from color + depth; map poses, the carry outline, the grip check |
 | `robot.py` | `CupRobot`: the starter code's `HelloNode` plus checked joint moves, base moves steered by odometry, and the stop handling above |
@@ -335,7 +359,16 @@ the other joints take `move_to_pose` goals):
 In MuJoCo tests the cup is located within about 1 cm and the table within about 1 cm, and
 ALIGN lines the arm up with the cup within about 1 cm. With `grasp:=true` the gripper
 closes until the fingers stop on the cup and squeezes `gripper_squeeze` past that
-(roadmap 1.7); then the lift rises `grasp_check_lift` (8 cm) and the run fails unless the
+(roadmap 1.7). It closes in `gripper_step`s, or with `gripper_close_speed` > 0 (off on the
+robot until it passes a run; try 0.1) in one move while `grip.CloseWatch` checks every
+joint_states sample for the same contacts: the effort pressing `gripper_effort_rise` more
+than on air, a stall, or the fingertips meeting; then it cancels the move and holds
+`gripper_squeeze` past where it decided, but never more open than where the fingers
+stopped (opening them off the cup dropped it). The robot reports the effort only ~5 times
+a second, so at 0.1/s a touch shows up to ~0.02 late: the step close is the default.
+That takes about 1.5 s instead of 5-10 s. Each close logs one `gripper close at` line
+(where it stopped, why, and how far past the touch); `-p gripper_close_speed:=0.0` (in the
+robot loop script: `--gripper-speed 0`) goes back to the steps; then the lift rises `grasp_check_lift` (8 cm) and the run fails unless the
 fingers stay where they were (roadmap 1.8). A 20 g task-scene cup was lifted and carried
 (it moved 28 cm with the arm when it retracted). A reach that is blocked short of the cup
 is a failure, not `[DONE]`.
@@ -461,9 +494,15 @@ Phases (each logged as it starts):
    robot includes the arm and the cup (from TF), so its paths keep them clear of obstacles;
    afterwards it goes back to the stowed 0.22 m circle. If the cup falls out or the gripper
    lets go, the robot stops at once.
-4. **FIND_TAPE** (2.1): the head looks where the tape should be; the depth points on the blue
-   pixels give the taped area's center and the direction of its edges (`tape.py`). Only the
-   tape's corners are needed, so the cup in the gripper may hide part of it.
+4. **FIND_TAPE** (2.1): the head looks where the tape should be. The depth points on the
+   blue pixels give the table's height and keep only the blue blobs lying flat on it; every
+   pixel of those is then moved onto the table plane along its camera ray, and the
+   rectangle around them gives the taped area's center, size and the direction of its
+   edges (`tape.py`). Only the tape's corners are needed, so the cup in the gripper may
+   hide part of it. On the robot only ~3% of the tape's pixels had a depth point of their
+   own; from those alone it read 0.51-0.93 m long frame to frame, from the plane within
+   2 mm. The tape colour (`tape_*`) must match the real tape: the lab's is pale blue
+   (robot.yaml). A failed carry saves its last frame in `~/stack_cups_logs/tape_misses/`.
 5. **SQUARE** (2.6): turn in place until the base is parallel to the tape's edge. Nav2 stops
    up to ~25 cm off, also sideways, so if the area's center is not about `reach_target` of
    arm extension away, the base sidesteps (turn 90°, drive, turn back) and squares up
@@ -495,6 +534,9 @@ turns, wrist yaw, measuring, tape colour and Nav2 time limit use `find_cup`'s va
 | `tape_head_pan`, `tape_head_tilt` | `-1.2`, `-0.7` rad | Where the head looks for the tape first |
 | `tape_search_pans` | `[-0.8, -0.4, -1.6, -2.0, -2.4]` rad | More head pans to try, in order, if the tape is not in view |
 | `tape_max_spread` | `0.01` m (robot `0.03`) | A tape measurement counts only if its samples agree this closely |
+| `tape_length`, `tape_width`, `tape_size_tol` | `0` = off (robot `0.50` x `0.39`, `0.06` m) | The taped area's outer size: SQUARE and FIND_TAPE's last looks use only frames that see all of it |
+| `tape_search_out`, `tape_search_z` | `0` = off, `0.73` m (robot `0.75`, `0.73`) | Before the tape is seen, tilt the head at each search pan to look at the table this far out on the arm side (else `tape_head_tilt`) |
+| `tape_far_x`, `tape_near_x` | `0` = off, `0.5` m (robot `0.65`, `0.45`) | A tape farther along the table than `tape_far_x` (or one whose center keeps moving) is first driven to `tape_near_x` away before squaring up |
 | `tape_square_tol`, `tape_square_tries` | `0.02` rad, `5` | Parallel enough to the tape, and turns to get there |
 | `w_decel` | `0.5` | How hard turns slow down near the target heading (`w_max`, `w_min` are `find_cup`'s) |
 | `reach_target`, `reach_tol` | `0.31`, `0.12` m | Arm extension that should reach the area's center from where the robot parks; sidestep if it is off by more than `reach_tol` |
@@ -728,6 +770,11 @@ which also sizes the sim's cups).
       `search_drive_max` each way (blind: robot.yaml allows only 0.4 m). A cup found off
       to the side is driven beside the arm. Sim: a cup 1.2 m ahead is found by the head
       and carried; with the head search off, the drive search finds it.
+      Red things more than `pick_max_along` ahead or behind are not picked (robot.yaml
+      1.2 m: a red thing 1.7 m behind, past the end of the table, was driven to). Depth
+      for a red blob is cut from the depth image with the blob's box converted into
+      depth pixels (`color_box_in_depth`): the robot's color and depth cameras differ in
+      focal length, and the color box alone missed cups away from the image center.
 - [x] **1.3 Drive to the cup's general area** (the `navigate` step, with `navigate:=true`):
       stow the arm (Nav2's footprint assumes it), then `BasicNavigator.goToPose` to
       `nav_goal_x/y/yaw` (map frame, arm side facing the table). Nav2 must be running

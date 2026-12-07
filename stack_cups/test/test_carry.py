@@ -62,3 +62,20 @@ def test_look_at_points_the_head():
 
 def test_reach_for_is_the_extension_to_a_point_on_the_arm_side():
     assert C.reach_for(-0.73, 0.41) == pytest.approx(0.32)
+
+
+@pytest.mark.parametrize("pan,deg", [(-0.8, -27.2), (-1.2, -33.8), (-0.4, -15.6), (-2.0, -33.2)])
+def test_search_tilt_looks_at_the_table_0_75_m_out(pan, deg):
+    eye = (0.0, 0.0, 1.27)  # the robot's head camera, roughly
+    tilt = C.search_tilt(eye, pan, 0.75, 0.73)
+    assert math.degrees(tilt) == pytest.approx(deg, abs=0.5)
+    # the line of sight reaches the table 0.75 m out
+    dist = (1.27 - 0.73) / -math.tan(tilt)
+    assert -math.sin(pan) * dist == pytest.approx(0.75, abs=1e-6)
+
+
+def test_search_tilt_none_away_from_the_arm_side_or_too_far():
+    eye = (0.0, 0.0, 1.27)
+    assert C.search_tilt(eye, 0.5, 0.75, 0.73) is None  # looks to +y
+    assert C.search_tilt(eye, 0.0, 0.75, 0.73) is None  # along x: never reaches it
+    assert C.search_tilt(eye, -0.1, 0.75, 0.73) is None  # 7.5 m away

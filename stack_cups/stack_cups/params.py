@@ -30,6 +30,11 @@ ROBOT = {
     # The sim ignores them; on the robot they keep the first runs slow.
     "max_joint_speed_m": 0.0,  # m/s for joint_lift and wrist_extension
     "max_joint_speed_rad": 0.0,  # rad/s for the head and wrist joints
+    # Faster caps for the head camera (pan, tilt) and the arm (wrist_extension), used in
+    # place of the above while those are on; 0 = use max_joint_speed_*. Acceleration is
+    # twice the speed, as for every capped joint.
+    "max_head_speed_rad": 0.0,
+    "max_arm_speed_m": 0.0,
     "step_confirm": False,  # wait for Enter or /stack_cups/continue before each step
 }
 
@@ -77,6 +82,10 @@ FIND_CUP = {
     # gives way, so the fingers never stop on it; at 0 they crushed it flat. 0 = off.
     "gripper_effort_rise": 0.0,
     "gripper_step": 0.05,
+    # finger units/s: > 0 closes in one move at this speed, watching joint_states for the
+    # same contacts as the steps (CupRobot.close_gripper_continuous, grip.py); 0 = in
+    # gripper_steps (the sim: not tried there)
+    "gripper_close_speed": 0.0,
     # finger units: a touch less than this short of gripper_closed is the fingertips
     # meeting, not a cup (closed on nothing)
     "grasp_min_open": 0.05,  # finger units per closing step (smaller: a gentler first touch)
@@ -103,10 +112,22 @@ FIND_CUP = {
     # m out from the base on the arm side (base_link -y): farther cups are out of the
     # arm's reach (across the table, on another table) and not picked
     "cup_max_out": 1.2,
+    # m ahead or behind the base (base_link x): farther red things are not driven to;
+    # 0 = no limit
+    "pick_max_along": 0.0,
     "tape_hue_min": 95,  # tape colour (HSV); the sim's tape is blue
     "tape_hue_max": 130,
     "tape_sat_min": 120,
     "tape_val_min": 60,
+    # m, the taped area's outer size (either order) and how far a measurement may be off
+    # it. 0 = no check. carry_to_stack's SQUARE and FIND_TAPE's last look use only
+    # measurements of the whole area: from far away, or with the tape at the edge of the
+    # view, part of it fits a rectangle of the wrong size and direction (robot: 0.49 x
+    # 0.03 m; 0.84 x 0.41 m). find_cup drops a tape rectangle bigger than this: the table's
+    # edge joined to a corner of the tape made a 0.74 x 0.75 m one over a loose cup.
+    "tape_length": 0.0,
+    "tape_width": 0.0,
+    "tape_size_tol": 0.06,
     # m, after the first measurement keep the cup nearest its last position (in odom);
     # none within this = lost
     "track_radius": 0.08,
@@ -215,10 +236,21 @@ CARRY = {
     # ahead and behind along the table (e.g. starting from task 1's spot when the cups
     # and the tape are on one table). Empty = look once.
     "tape_search_pans": [-0.8, -0.4, -1.6, -2.0, -2.4],
+    # m: before the tape is seen, tilt the head at each pan to look at the table this far
+    # out on the arm side, at height tape_search_z (robot: the tape's center was 0.71-0.79
+    # m out in every carry; tape_head_tilt -0.7 looked only 0.64 m away and saw one strip
+    # of a tape 1.2 m off). 0 = tape_head_tilt at every pan.
+    "tape_search_out": 0.0,
+    "tape_search_z": 0.73,
     # m, the tape measured while stopped counts only if every sample's center is this
     # close to their median (the cup's max_spread is 1 cm: the real camera's samples of
     # the tape at ~0.9 m spread 1.5 cm)
     "tape_max_spread": 0.01,
+    # m along the table: a tape farther than tape_far_x from the cup's line is first driven
+    # to tape_near_x before squaring up (robot: squaring from 1.24 m read -9.2 and +9.9 deg
+    # and lost the tape; from 0.4-0.9 m it worked). 0 = square from wherever it is.
+    "tape_far_x": 0.0,
+    "tape_near_x": 0.5,
     "tape_square_tol": 0.02,  # rad, base parallel to the tape's edge within this
     "tape_square_tries": 5,  # turns to get there (sim: short turns end 1-3 deg off)
     "w_decel": 0.5,  # rad/s^2, how hard turns slow down near the target heading
@@ -263,4 +295,13 @@ PLACE_CUP = {
     "place_release_open": 1.0,
 }
 
-ALL = {**ROBOT, **CUP, **FIND_CUP, **CARRY, **PLACE_CUP}
+
+PYRAMID = {
+    # stack_pyramid: find_cup -> carry_to_stack -> place_cup for each cup, in one process
+    "pyramid_cups": 3,  # cups to place: 3 for the 2-1 pyramid
+    # cup to start at, e.g. 2 to carry on after cup 2 failed (the cups before it must
+    # already be on the tape; place_cup finds the next free spot itself)
+    "pyramid_first_cup": 1,
+}
+
+ALL = {**ROBOT, **CUP, **FIND_CUP, **CARRY, **PLACE_CUP, **PYRAMID}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the 2-1 pyramid loop in the sim: find_cup -> carry_to_stack -> place_cup, once per
-# cup, stopping at the first step that does not end DONE (README: "The 2-1 pyramid, cups
-# rim down").
+# cup, in one stack_pyramid process, stopping at the first step that does not end DONE
+# (README: "The 2-1 pyramid, cups rim down").
 #
 #   sim/run_stack_loop.sh                       # the sim is already up (cups:=stack)
 #   sim/run_stack_loop.sh --launch              # start the sim, run the loop, stop the sim
@@ -17,8 +17,9 @@
 #   --runs N         full loops to run (needs --launch: each starts from a fresh scene)
 #   --cups N         cups per loop (default 3)
 #   --build          colcon build --packages-select stack_cups before running
-#   --step-timeout S seconds before a step is stopped and counted as failed (default 600)
-#   --logs DIR       where the logs go (default <workspace>/log/stack_loop/<time>)
+#   --timeout S      seconds before a loop is stopped and counted as failed (default 1800)
+#   --logs DIR       where the logs go (default <workspace>/log/stack_loop/<time>); one
+#                    log per loop: run<N>/stack_pyramid.log
 #
 # The workspace is the folder three levels above this script (<ws>/src/<repo>/sim);
 # set WS=... to use another. In a VM, `export MUJOCO_GL=osmesa` first (broken depth
@@ -29,7 +30,7 @@ set -uo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WS=${WS:-$(cd "$SCRIPT_DIR/../../.." && pwd)}
 
-LAUNCH=0 VIEWER=0 SCENE=stack RUNS=1 CUPS=3 BUILD=0 STEP_TIMEOUT=600 LOGS=""
+LAUNCH=0 VIEWER=0 SCENE=stack RUNS=1 CUPS=3 BUILD=0 TIMEOUT=1800 LOGS=""
 while [[ $# -gt 0 ]]; do
     case $1 in
         --launch) LAUNCH=1 ;;
@@ -38,9 +39,9 @@ while [[ $# -gt 0 ]]; do
         --runs) RUNS=$2; shift ;;
         --cups) CUPS=$2; shift ;;
         --build) BUILD=1 ;;
-        --step-timeout) STEP_TIMEOUT=$2; shift ;;
+        --timeout) TIMEOUT=$2; shift ;;
         --logs) LOGS=$2; shift ;;
-        -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -135,12 +136,12 @@ wait_ready() {  # every interface find_cup needs is up, within 180 s
     return 1
 }
 
-run_step() {  # $1: log file, rest: the command. Returns its exit code.
+run_logged() {  # $1: log file, rest: the command. Returns its exit code.
     local log=$1; shift
-    run_waited timeout -s INT -k 15 "$STEP_TIMEOUT" "$@" > >(tee "$log") 2>&1
+    run_waited timeout -s INT -k 15 "$TIMEOUT" "$@" > >(tee "$log") 2>&1
     local code=$?
     sleep 0.2  # let tee finish writing
-    [[ $code -eq 124 ]] && echo "TIMEOUT after ${STEP_TIMEOUT}s" | tee -a "$log"
+    [[ $code -eq 124 ]] && echo "TIMEOUT after ${TIMEOUT}s" | tee -a "$log"
     return "$code"
 }
 
@@ -161,23 +162,14 @@ for run in $(seq "$RUNS"); do
 
     failed=""
     run_start=$SECONDS
-    for cup in $(seq "$CUPS"); do
-        for step in find_cup carry_to_stack place_cup; do
-            echo "----- run $run, cup $cup of $CUPS: $step -----"
-            case $step in
-                find_cup) args=(-p show_windows:=false -p grasp:=true) ;;
-                carry_to_stack) args=(-p carry_steps:=find_tape,square,align) ;;
-                place_cup) args=(-p place_flip:=false) ;;
-            esac
-            t0=$SECONDS
-            if ! run_step "$dir/cup${cup}_$step.log" \
-                    ros2 run stack_cups "$step" --ros-args --params-file "$CFG" "${args[@]}"; then
-                failed="cup $cup, $step (log: $dir/cup${cup}_$step.log)"
-                break 2
-            fi
-            echo "----- $step done in $((SECONDS - t0)) s -----"
-        done
-    done
+    log=$dir/stack_pyramid.log
+    # stack_pyramid sets grasp, carry_steps and place_flip for each step itself
+    if ! run_logged "$log" ros2 run stack_cups stack_pyramid --ros-args --params-file "$CFG" \
+            -p show_windows:=false -p pyramid_cups:="$CUPS"; then
+        where=$(grep -o '\[PYRAMID\] [A-Z]* at cup [0-9]* of [0-9]*, [a-z_]*' "$log" | tail -1)
+        failed="${where#\[PYRAMID\] }"
+        failed="${failed:-stack_pyramid} (log: $log)"
+    fi
 
     stop_sim
     if [[ -z $failed ]]; then

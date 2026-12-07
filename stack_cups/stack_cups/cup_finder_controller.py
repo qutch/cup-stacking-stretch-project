@@ -3,6 +3,8 @@
 Built from the shared pieces, which the other tasks (e.g. placing, task 4) reuse:
   - CupRobot (robot.py): the course starter's HelloNode plus checked moves and
     odometry-steered base moves
+  - Task (task.py): each step runs on a CupRobot it may share with the other steps
+    (stack_pyramid runs find_cup, carry_to_stack and place_cup on one node)
   - HeadCamera (head_camera.py): camera frames and fresh, median-of-samples measurements
   - align_arm (align.py): line the arm up with a target by odometry and the wrist yaw
   - perception.py, motion.py: the math, without ROS
@@ -53,6 +55,7 @@ from stack_cups import perception as P
 from stack_cups.align import align_arm, odom_note
 from stack_cups.head_camera import HeadCamera
 from stack_cups.robot import CupRobot, JointBlocked, StopRequested, exit_process
+from stack_cups.task import apply_overrides, Task
 
 BASE_FRAME = "base_link"
 GRASP_FRAME = "link_grasp_center"
@@ -63,21 +66,32 @@ class GraspFailed(RuntimeError):
     """The gripper did not get or keep the cup; worth backing off and trying again."""
 
 
-class FindCup(CupRobot):
-    def __init__(self):
-        super().__init__()
+class FindCup(Task):
+    name = "find_cup"
+
+    def __init__(self, robot):
+        super().__init__(robot)
         self.phase = "START"
         self.t_start = self.t_phase = None  # (ros time, wall time)
         self.target_odom = None  # xy (odom) of the cup being picked, once measured
+        self.lock_next = False  # measure(): lock onto the cup the next measurement picks
 
-    def start(self, name="find_cup"):
-        super().start(name)
-        self.cfg = {k: self.param(k, v) for k, v in {**params.CUP, **params.FIND_CUP}.items()}
+    def setup(self, camera=None, **overrides):
+        """Read the parameters (`overrides` replace some, as stack_pyramid does) and
+        use `camera`, or a new HeadCamera. The robot must be started."""
+        cfg = {k: self.param(k, v) for k, v in {**params.CUP, **params.FIND_CUP}.items()}
+        self.cfg = apply_overrides(cfg, overrides)
         steps = str(self.cfg["steps"]).replace(" ", "")
         self.steps = set(STEPS) if steps in ("", "all") else set(steps.split(","))
         if self.cfg["show_windows"]:
             self.on_idle = lambda: cv2.waitKey(1)
-        self.camera = HeadCamera(self)
+        self.camera = camera or HeadCamera(self.robot)
+        known = getattr(self, "tape_odom", None)
+        if known is not None:
+            lo, hi = known["corners"].min(axis=0), known["corners"].max(axis=0)
+            self.log(f"[START] cups inside the taped area the last carry saw (odom x "
+                     f"{lo[0]:+.2f}..{hi[0]:+.2f}, y {lo[1]:+.2f}..{hi[1]:+.2f}) are placed, "
+                     f"also when the tape is out of view")
 
     def step(self, name, what):
         """True if step `name` should run (it is in `steps`); with step_confirm, wait for
@@ -119,15 +133,25 @@ class FindCup(CupRobot):
             "ignore_taped": c["ignore_taped"],
             "tape": {"hue_min": c["tape_hue_min"], "hue_max": c["tape_hue_max"],
                      "sat_min": c["tape_sat_min"], "val_min": c["tape_val_min"]},
+            "tape_size": (c["tape_length"], c["tape_width"], c["tape_size_tol"]),
             "track_radius": c["track_radius"],
             "max_out": c["cup_max_out"],
+            "max_along": c["pick_max_along"],
             "split": {"min_rise": c["split_min_rise"]},
         }
         grasp = self.lookup(BASE_FRAME, GRASP_FRAME)
+        known = getattr(self, "tape_odom", None)  # set by carry_to_stack (one run)
+        if known is not None and pose is not None and c["ignore_taped"]:
+            opts["known_tape"] = M.poly_to_base(known["corners"], pose).astype(np.float32)
         if grasp is not None:  # the retracted gripper's lowest point, for P.under_gripper
             opts["gripper_bottom"] = float(grasp[1][2]) - P.GRIPPER_BELOW
-        return P.measure_cup(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
-                             snap["T_base"], snap["T_cd"], full, target=target, opts=opts)
+        m = P.measure_cup(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
+                          snap["T_base"], snap["T_cd"], full, target=target, opts=opts)
+        if self.lock_next and "cup" in m and pose is not None:
+            # measure_fresh's first sample (after its settle wait): track this cup from now
+            self.target_odom = M.base_to_odom(m["cup"][:2], pose)
+            self.lock_next = False
+        return m
 
     def clear_the_view(self):
         """Arm in and wrist straight before READY looks for the cup. A wrist left drooped
@@ -149,19 +173,21 @@ class FindCup(CupRobot):
         """The cup measured while stopped (median of `samples`), with the median radius,
         and with `full` also the median table top and the nearest table edge."""
         c = self.cfg
-        locked = False
-        if self.target_odom is None:
-            # No cup chosen yet: lock onto the one a first look picks (the closest), so every
-            # sample is of that cup. Otherwise each sample picks the closest itself, and with
-            # two cups about as close the median mixed them (real robot: "spread 447 mm", so
-            # READY searched and went to the other cup).
-            first, pose = self.measure(False), self.odom_pose()
-            if "cup" in first and pose is not None:
-                self.target_odom = M.base_to_odom(first["cup"][:2], pose)
-                locked = True
-        m = self.camera.measure_fresh(lambda: self.measure(full), samples or c["samples"],
-                                      c["settle_s"], c["sample_dt"], c["max_spread"],
-                                      key="cup", on_sample=self.show)
+        # No cup chosen yet: lock onto the one the first sample picks (the closest), so every
+        # sample is of that cup. Otherwise each sample picks the closest itself, and with
+        # two cups about as close the median mixed them (real robot: "spread 447 mm", so
+        # READY searched and went to the other cup). The first sample, not a look before
+        # measure_fresh's settle wait: right after a head turn that look put the cup 8-14 cm
+        # off, every settled sample was then "lost the target cup", and cup 3 was never
+        # picked (real robot, Dec 7).
+        locked = self.target_odom is None
+        self.lock_next = locked
+        try:
+            m = self.camera.measure_fresh(lambda: self.measure(full), samples or c["samples"],
+                                          c["settle_s"], c["sample_dt"], c["max_spread"],
+                                          key="cup", on_sample=self.show)
+        finally:
+            self.lock_next = False
         if m is None:
             if locked:
                 self.target_odom = None
@@ -388,7 +414,8 @@ class FindCup(CupRobot):
             found = self.look(pan, tilt)
             if found is not None:
                 self.log(f"[SEARCH] cup seen with the head at pan={pan:+.2f} tilt={tilt:+.2f}"
-                         f": at base ({found['cup'][0]:+.3f}, {found['cup'][1]:+.3f})")
+                         f": at base ({found['cup'][0]:+.3f}, {found['cup'][1]:+.3f}, "
+                         f"{found['cup'][2]:.3f})")
                 break
         if found is None and n > 0:
             self.move({"joint_head_pan": pan0, "joint_head_tilt": tilt0})
@@ -566,7 +593,8 @@ class FindCup(CupRobot):
             finger, contact = self.close_gripper(c["gripper_closed"], c["gripper_squeeze"],
                                                  c["gripper_max_effort"], step=c["gripper_step"],
                                                  effort_rise=c["gripper_effort_rise"],
-                                                 min_open=c["grasp_min_open"])
+                                                 min_open=c["grasp_min_open"],
+                                                 speed=c["gripper_close_speed"])
             self.check_grasp(cup, finger, contact)
             return {"cup": cup, "table_top": top}
         return None
@@ -750,15 +778,17 @@ class FindCup(CupRobot):
 
 
 def main():
-    node = FindCup()
+    robot = CupRobot()
+    node = FindCup(robot)
     try:
-        node.start("find_cup")
+        robot.start(node.name)
+        node.setup()
         node.run()
     except KeyboardInterrupt:
-        if hasattr(node, "cmd_vel_pub"):
+        if hasattr(robot, "cmd_vel_pub"):
             node.get_logger().error("STOP: Ctrl+C")
     finally:
-        if hasattr(node, "cmd_vel_pub"):
+        if hasattr(robot, "cmd_vel_pub"):
             if node.phase == "DONE":
                 # Nothing is moving. Not safe_stop: the driver's /stop_the_robot also tells
                 # the gripper to stay where it is (sim and real driver), which drops the

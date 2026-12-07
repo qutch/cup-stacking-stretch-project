@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run the 2-1 pyramid on the real Stretch: find_cup -> carry_to_stack -> place_cup, once
-# per cup, stopping at the first step that does not end DONE (README: "The 2-1 pyramid, cups
-# rim down"). Uses config/robot.yaml. Nothing here starts or talks to the sim.
+# per cup, in one stack_pyramid process, stopping at the first step that does not end DONE
+# (README: "The 2-1 pyramid, cups rim down"). Uses config/robot.yaml. Nothing here starts
+# or talks to the sim.
 #
 # Start the driver and the head camera first (README: "First runs on the real robot"):
 #   ros2 launch stretch_core stretch_driver.launch.py mode:=navigation broadcast_odom_tf:=True
@@ -13,6 +14,7 @@
 #   robot/run_stack_loop_robot.sh --first-cup 2    # carry on from cup 2 after a failure
 #   robot/run_stack_loop_robot.sh --windows        # find_cup's camera windows (slow over ssh -X)
 #   robot/run_stack_loop_robot.sh --wrist-yaw-offset 0.873   # this robot's wrist yaw fix
+#   robot/run_stack_loop_robot.sh --gripper-speed 0           # the old step-by-step close
 #
 # Options:
 #   --cups N          cups to place (default 3)
@@ -26,13 +28,18 @@
 #   --square-tol RAD  find_cup's square_tol: how close to square with the table edge the base
 #                     must be before it stops turning (default 0.02, as stack_pyramid.sh
 #                     uses; robot.yaml has 0.01)
+#   --gripper-speed S
+#                     gripper_close_speed (finger units/s): close the gripper in one move
+#                     at this speed, stopping at contact; 0 = the old step-by-step close
+#                     (default: the config's value, robot.yaml 0.0)
 #   --no-confirm      run without stopping before each step (step_confirm:=false); by
 #                     default robot.yaml's step_confirm is kept
 #   --windows         show find_cup's camera and red-mask windows
 #   --build           colcon build --packages-select stack_cups before running
-#   --step-timeout S  seconds before a step is stopped and counted as failed (default 900;
-#                     time spent waiting at a [STEP] counts too)
-#   --logs DIR        where the logs go (default ~/stack_cups_logs/stack_loop/<time>)
+#   --timeout S       seconds before the run is stopped and counted as failed (default
+#                     3600; time spent waiting at a [STEP] counts too)
+#   --logs DIR        where the log goes (default ~/stack_cups_logs/stack_loop/<time>):
+#                     stack_pyramid.log, each line naming its step (stack_pyramid.find_cup)
 #
 # Before moving anything it checks that the driver and camera are up
 # (check_interfaces), the robot is homed and the runstop is released.
@@ -53,7 +60,7 @@ set -uo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WS=${WS:-$(cd "$SCRIPT_DIR/../../.." && pwd)}
 
-CUPS=3 FIRST_CUP=1 CFG="" YAW_OFFSET="" SQUARE_TOL=0.02 CONFIRM=1 WINDOWS=0 BUILD=0 STEP_TIMEOUT=900 LOGS=""
+CUPS=3 FIRST_CUP=1 CFG="" YAW_OFFSET="" GRIP_SPEED="" SQUARE_TOL=0.02 CONFIRM=1 WINDOWS=0 BUILD=0 TIMEOUT=3600 LOGS=""
 while [[ $# -gt 0 ]]; do
     case $1 in
         --cups) CUPS=$2; shift ;;
@@ -61,12 +68,13 @@ while [[ $# -gt 0 ]]; do
         --config) CFG=$2; shift ;;
         --wrist-yaw-offset|--wrist-yaw) YAW_OFFSET=$2; shift ;;
         --square-tol) SQUARE_TOL=$2; shift ;;
+        --gripper-speed) GRIP_SPEED=$2; shift ;;
         --no-confirm) CONFIRM=0 ;;
         --windows) WINDOWS=1 ;;
         --build) BUILD=1 ;;
-        --step-timeout) STEP_TIMEOUT=$2; shift ;;
+        --timeout) TIMEOUT=$2; shift ;;
         --logs) LOGS=$2; shift ;;
-        -h|--help) sed -n '2,49p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,56p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -80,6 +88,13 @@ if ! [[ $SQUARE_TOL =~ ^([0-9]+\.?[0-9]*|\.[0-9]+)$ ]]; then
     exit 2
 fi
 [[ $SQUARE_TOL == *.* ]] || SQUARE_TOL=$SQUARE_TOL.0  # ROS wants a double
+if [[ -n $GRIP_SPEED ]]; then
+    if ! [[ $GRIP_SPEED =~ ^([0-9]+\.?[0-9]*|\.[0-9]+)$ ]]; then
+        echo "--gripper-speed $GRIP_SPEED is not a speed of 0 or more (e.g. 0.15, or 0)" >&2
+        exit 2
+    fi
+    [[ $GRIP_SPEED == *.* ]] || GRIP_SPEED=$GRIP_SPEED.0
+fi
 if (( FIRST_CUP < 1 || FIRST_CUP > CUPS )); then
     echo "--first-cup $FIRST_CUP must be between 1 and --cups $CUPS" >&2
     exit 2
@@ -194,13 +209,13 @@ check_robot() {  # the driver and camera are up, the robot is homed and not runs
     fi
 }
 
-run_step() {  # $1: log file, rest: the command. Returns its exit code.
+run_logged() {  # $1: log file, rest: the command. Returns its exit code.
     local log=$1; shift
     # tee -i: Ctrl+C must not end the log while the node is still stopping the robot
-    run_waited timeout -s INT -k 15 "$STEP_TIMEOUT" "$@" > >(tee -i "$log") 2>&1
+    run_waited timeout -s INT -k 15 "$TIMEOUT" "$@" > >(tee -i "$log") 2>&1
     local code=$?
     sleep 0.2  # let tee finish writing
-    [[ $code -eq 124 ]] && echo "TIMEOUT after ${STEP_TIMEOUT}s" | tee -a "$log"
+    [[ $code -eq 124 ]] && echo "TIMEOUT after ${TIMEOUT}s" | tee -a "$log"
     return "$code"
 }
 
@@ -219,6 +234,12 @@ if [[ -n $YAW_OFFSET ]]; then
 else
     echo "wrist_yaw_offset from $CFG (pass --wrist-yaw-offset to change it)"
 fi
+if [[ -n $GRIP_SPEED ]]; then
+    common+=(-p gripper_close_speed:=$GRIP_SPEED)
+    echo "gripper_close_speed $GRIP_SPEED (0 = step by step)"
+else
+    echo "gripper_close_speed from $CFG (pass --gripper-speed to change it)"
+fi
 if [[ $CONFIRM -eq 1 ]]; then
     start_relay
     if [[ -n $RELAY_PID ]]; then
@@ -230,38 +251,31 @@ else
     common+=(-p step_confirm:=false)
 fi
 if [[ $WINDOWS -eq 1 ]]; then
-    find_args=(-p show_windows:=true -p hold_windows:=false)  # exit after DONE
+    common+=(-p show_windows:=true)  # stack_pyramid sets hold_windows false: no waiting
 else
-    find_args=(-p show_windows:=false)
+    common+=(-p show_windows:=false)
 fi
 
-failed=""
+# One process for every cup; stack_pyramid sets grasp, carry_steps and place_flip for each
+# step itself. square_tol is find_cup's only.
+log=$LOGS/stack_pyramid.log
 loop_start=$SECONDS
-for cup in $(seq "$FIRST_CUP" "$CUPS"); do
-    for step in find_cup carry_to_stack place_cup; do
-        echo "----- cup $cup of $CUPS: $step -----"
-        case $step in
-            find_cup) args=("${find_args[@]}" -p grasp:=true -p square_tol:=$SQUARE_TOL) ;;
-            carry_to_stack) args=(-p carry_steps:=find_tape,square,align) ;;
-            place_cup) args=(-p place_flip:=false) ;;
-        esac
-        t0=$SECONDS
-        if ! run_step "$LOGS/cup${cup}_$step.log" \
-                ros2 run stack_cups "$step" "${common[@]}" "${args[@]}"; then
-            failed="cup $cup, $step (log: $LOGS/cup${cup}_$step.log)"
-            break 2
-        fi
-        echo "----- $step done in $((SECONDS - t0)) s -----"
-    done
-done
+run_logged "$log" ros2 run stack_cups stack_pyramid "${common[@]}" \
+    -p pyramid_cups:="$CUPS" -p pyramid_first_cup:="$FIRST_CUP" -p square_tol:=$SQUARE_TOL
+code=$?
 stop_relay
 
 echo
 echo "===== summary ====="
-if [[ -z $failed ]]; then
-    echo "PASS: cups $FIRST_CUP-$CUPS placed in $((SECONDS - loop_start)) s; logs in $LOGS"
+if [[ $code -eq 0 ]]; then
+    echo "PASS: cups $FIRST_CUP-$CUPS placed in $((SECONDS - loop_start)) s; log $log"
     exit 0
 fi
-echo "FAILED at $failed"
-echo "after fixing it, carry on with: $0 --first-cup $cup --cups $CUPS${YAW_OFFSET:+ --wrist-yaw-offset $YAW_OFFSET}"
+where=$(grep -o '\[PYRAMID\] [A-Z]* at cup [0-9]* of [0-9]*, [a-z_]*' "$log" | tail -1)
+where=${where#\[PYRAMID\] }
+echo "FAILED${where:+: $where} (log: $log)"
+cup=$(grep -o 'at cup [0-9]*' <<<"$where" | grep -o '[0-9]*$')
+if [[ -n $cup ]]; then
+    echo "after fixing it, carry on with: $0 --first-cup $cup --cups $CUPS${YAW_OFFSET:+ --wrist-yaw-offset $YAW_OFFSET}${GRIP_SPEED:+ --gripper-speed $GRIP_SPEED}"
+fi
 exit 1
