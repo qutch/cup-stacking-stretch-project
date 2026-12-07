@@ -515,6 +515,8 @@ turns, wrist yaw, measuring, tape colour and Nav2 time limit use `find_cup`'s va
 | `tape_head_pan`, `tape_head_tilt` | `-1.2`, `-0.7` rad | Where the head looks for the tape first |
 | `tape_search_pans` | `[-0.8, -0.4, -1.6, -2.0, -2.4]` rad | More head pans to try, in order, if the tape is not in view |
 | `tape_max_spread` | `0.01` m (robot `0.03`) | A tape measurement counts only if its samples agree this closely |
+| `tape_length`, `tape_width`, `tape_size_tol` | `0` = off (robot `0.50` x `0.39`, `0.06` m) | The taped area's outer size: SQUARE and FIND_TAPE's last looks use only frames that see all of it |
+| `tape_far_x`, `tape_near_x` | `0` = off, `0.5` m (robot `1.0`, `0.5`) | A tape farther along the table than `tape_far_x` (or one whose center keeps moving) is first driven to `tape_near_x` away before squaring up |
 | `tape_square_tol`, `tape_square_tries` | `0.02` rad, `5` | Parallel enough to the tape, and turns to get there |
 | `w_decel` | `0.5` | How hard turns slow down near the target heading (`w_max`, `w_min` are `find_cup`'s) |
 | `reach_target`, `reach_tol` | `0.31`, `0.12` m | Arm extension that should reach the area's center from where the robot parks; sidestep if it is off by more than `reach_tol` |

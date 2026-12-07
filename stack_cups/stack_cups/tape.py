@@ -124,6 +124,23 @@ def tape_patch(pts, min_points=MIN_POINTS, flat_tol=PLANE_TOL, cell=PATCH_CELL,
     return best, float(np.median(best[:, 2]))
 
 
+def size_mismatch(found, length, width, tol):
+    """Why `found` (a locate_tape result with the tape) is not the whole taped area, or
+    None if its sides are each within `tol` of `length` x `width` (in either order).
+    length or width 0 = no check. A view of only part of the tape (at the edge of the
+    image, or far along the table) fits a rectangle of the wrong size, and its direction
+    can be far off: on the robot, from 1.24 m away, readings of -9.2 and +9.9 deg turned
+    the base until only one side of the tape was in view (0.49 x 0.03 m)."""
+    if length <= 0.0 or width <= 0.0:
+        return None
+    seen = sorted((float(found["length"]), float(found["width"])))
+    want = sorted((float(length), float(width)))
+    if all(abs(s - w) <= tol for s, w in zip(seen, want)):
+        return None
+    return (f"the tape looks {found['length']:.2f} x {found['width']:.2f} m, not "
+            f"{want[1]:.2f} x {want[0]:.2f} m (+/- {tol:.2f}): only part of it is in view")
+
+
 def locate_tape(img, depth, K_color, K_depth, T_base, T_cd, step=2, min_points=MIN_POINTS,
                 colour=None):
     """The taped area from one color + depth frame (colour: see tape_points).

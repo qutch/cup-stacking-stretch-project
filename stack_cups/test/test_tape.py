@@ -175,3 +175,27 @@ def test_a_small_blue_note_alone_is_not_a_taped_area():
     far = dict(AREA, x=3.0)  # the tape out of view
     m = locate(area=far, note=(-0.05, 0.03, -0.62, -0.54))
     assert "why" in m and "too small" in m["why"]
+
+
+def test_size_mismatch_accepts_the_whole_tape_in_either_order():
+    found = {"length": 0.39, "width": 0.51}
+    assert T.size_mismatch(found, 0.50, 0.39, 0.06) is None
+    assert T.size_mismatch({"length": 0.53, "width": 0.35}, 0.50, 0.39, 0.06) is None
+
+
+@pytest.mark.parametrize("length,width", [(0.84, 0.41), (0.26, 0.03), (0.49, 0.03)])
+def test_size_mismatch_rejects_part_of_the_tape(length, width):
+    # sizes read on the robot from partial views of its 0.50 x 0.39 m tape
+    why = T.size_mismatch({"length": length, "width": width}, 0.50, 0.39, 0.06)
+    assert why is not None and "only part" in why
+
+
+def test_size_mismatch_off_when_no_size_is_set():
+    assert T.size_mismatch({"length": 0.84, "width": 0.03}, 0.0, 0.0, 0.06) is None
+
+
+def test_the_rendered_tape_passes_its_own_size_check():
+    m = locate()
+    size = (AREA["length"] + AREA["strip"], AREA["width"] + AREA["strip"])
+    assert T.size_mismatch(m, *size, 0.03) is None
+    assert T.size_mismatch(m, 0.80, 0.40, 0.03) is not None
