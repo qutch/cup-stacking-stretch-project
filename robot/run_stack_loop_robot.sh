@@ -14,6 +14,7 @@
 #   robot/run_stack_loop_robot.sh --first-cup 2    # carry on from cup 2 after a failure
 #   robot/run_stack_loop_robot.sh --windows        # find_cup's camera windows (slow over ssh -X)
 #   robot/run_stack_loop_robot.sh --wrist-yaw-offset 0.873   # this robot's wrist yaw fix
+#   robot/run_stack_loop_robot.sh --gripper-speed 0           # the old step-by-step close
 #
 # Options:
 #   --cups N          cups to place (default 3)
@@ -27,6 +28,10 @@
 #   --square-tol RAD  find_cup's square_tol: how close to square with the table edge the base
 #                     must be before it stops turning (default 0.02, as stack_pyramid.sh
 #                     uses; robot.yaml has 0.01)
+#   --gripper-speed S
+#                     gripper_close_speed (finger units/s): close the gripper in one move
+#                     at this speed, stopping at contact; 0 = the old step-by-step close
+#                     (default: the config's value, robot.yaml 0.15)
 #   --no-confirm      run without stopping before each step (step_confirm:=false); by
 #                     default robot.yaml's step_confirm is kept
 #   --windows         show find_cup's camera and red-mask windows
@@ -55,7 +60,7 @@ set -uo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WS=${WS:-$(cd "$SCRIPT_DIR/../../.." && pwd)}
 
-CUPS=3 FIRST_CUP=1 CFG="" YAW_OFFSET="" SQUARE_TOL=0.02 CONFIRM=1 WINDOWS=0 BUILD=0 TIMEOUT=3600 LOGS=""
+CUPS=3 FIRST_CUP=1 CFG="" YAW_OFFSET="" GRIP_SPEED="" SQUARE_TOL=0.02 CONFIRM=1 WINDOWS=0 BUILD=0 TIMEOUT=3600 LOGS=""
 while [[ $# -gt 0 ]]; do
     case $1 in
         --cups) CUPS=$2; shift ;;
@@ -63,12 +68,13 @@ while [[ $# -gt 0 ]]; do
         --config) CFG=$2; shift ;;
         --wrist-yaw-offset|--wrist-yaw) YAW_OFFSET=$2; shift ;;
         --square-tol) SQUARE_TOL=$2; shift ;;
+        --gripper-speed) GRIP_SPEED=$2; shift ;;
         --no-confirm) CONFIRM=0 ;;
         --windows) WINDOWS=1 ;;
         --build) BUILD=1 ;;
         --timeout) TIMEOUT=$2; shift ;;
         --logs) LOGS=$2; shift ;;
-        -h|--help) sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,56p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -82,6 +88,13 @@ if ! [[ $SQUARE_TOL =~ ^([0-9]+\.?[0-9]*|\.[0-9]+)$ ]]; then
     exit 2
 fi
 [[ $SQUARE_TOL == *.* ]] || SQUARE_TOL=$SQUARE_TOL.0  # ROS wants a double
+if [[ -n $GRIP_SPEED ]]; then
+    if ! [[ $GRIP_SPEED =~ ^([0-9]+\.?[0-9]*|\.[0-9]+)$ ]]; then
+        echo "--gripper-speed $GRIP_SPEED is not a speed of 0 or more (e.g. 0.15, or 0)" >&2
+        exit 2
+    fi
+    [[ $GRIP_SPEED == *.* ]] || GRIP_SPEED=$GRIP_SPEED.0
+fi
 if (( FIRST_CUP < 1 || FIRST_CUP > CUPS )); then
     echo "--first-cup $FIRST_CUP must be between 1 and --cups $CUPS" >&2
     exit 2
@@ -221,6 +234,12 @@ if [[ -n $YAW_OFFSET ]]; then
 else
     echo "wrist_yaw_offset from $CFG (pass --wrist-yaw-offset to change it)"
 fi
+if [[ -n $GRIP_SPEED ]]; then
+    common+=(-p gripper_close_speed:=$GRIP_SPEED)
+    echo "gripper_close_speed $GRIP_SPEED (0 = step by step)"
+else
+    echo "gripper_close_speed from $CFG (pass --gripper-speed to change it)"
+fi
 if [[ $CONFIRM -eq 1 ]]; then
     start_relay
     if [[ -n $RELAY_PID ]]; then
@@ -257,6 +276,6 @@ where=${where#\[PYRAMID\] }
 echo "FAILED${where:+: $where} (log: $log)"
 cup=$(grep -o 'at cup [0-9]*' <<<"$where" | grep -o '[0-9]*$')
 if [[ -n $cup ]]; then
-    echo "after fixing it, carry on with: $0 --first-cup $cup --cups $CUPS${YAW_OFFSET:+ --wrist-yaw-offset $YAW_OFFSET}"
+    echo "after fixing it, carry on with: $0 --first-cup $cup --cups $CUPS${YAW_OFFSET:+ --wrist-yaw-offset $YAW_OFFSET}${GRIP_SPEED:+ --gripper-speed $GRIP_SPEED}"
 fi
 exit 1
