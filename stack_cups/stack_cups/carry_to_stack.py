@@ -175,10 +175,15 @@ class CarryToStack(Task):
 
     def look_at_tape(self, pan=None):
         """Point the head at the tape's last known center; before the tape is seen, at
-        `pan` (default tape_head_pan) and tape_head_tilt."""
-        pan = self.cfg["tape_head_pan"] if pan is None else pan
-        tilt = self.cfg["tape_head_tilt"]
+        `pan` (default tape_head_pan) and tape_head_tilt, or with tape_search_out > 0 the
+        tilt that looks at the table that far out along `pan` (carry.search_tilt)."""
+        c = self.cfg
+        pan = c["tape_head_pan"] if pan is None else pan
+        tilt = c["tape_head_tilt"]
         eye = self.lookup(BASE_FRAME, EYE_FRAME)
+        if c["tape_search_out"] > 0.0 and eye is not None:
+            t = C.search_tilt(eye[1], pan, c["tape_search_out"], c["tape_search_z"])
+            tilt = tilt if t is None else t
         if self.tape_at is not None and eye is not None:
             xy = M.odom_to_base(self.tape_at[:2], self.odom_pose())
             pan, tilt = C.look_at(eye[1], (xy[0], xy[1], self.tape_at[2]))

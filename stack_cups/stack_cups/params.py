@@ -233,6 +233,12 @@ CARRY = {
     # ahead and behind along the table (e.g. starting from task 1's spot when the cups
     # and the tape are on one table). Empty = look once.
     "tape_search_pans": [-0.8, -0.4, -1.6, -2.0, -2.4],
+    # m: before the tape is seen, tilt the head at each pan to look at the table this far
+    # out on the arm side, at height tape_search_z (robot: the tape's center was 0.71-0.79
+    # m out in every carry; tape_head_tilt -0.7 looked only 0.64 m away and saw one strip
+    # of a tape 1.2 m off). 0 = tape_head_tilt at every pan.
+    "tape_search_out": 0.0,
+    "tape_search_z": 0.73,
     # m, the tape measured while stopped counts only if every sample's center is this
     # close to their median (the cup's max_spread is 1 cm: the real camera's samples of
     # the tape at ~0.9 m spread 1.5 cm)

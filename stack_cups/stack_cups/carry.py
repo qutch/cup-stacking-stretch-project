@@ -62,6 +62,21 @@ def look_at(eye, target):
     return math.atan2(dy, dx), math.atan2(dz, math.hypot(dx, dy))
 
 
+def search_tilt(eye, pan, out, z, max_dist=3.0):
+    """The head tilt that, at head `pan`, looks at the table (height `z`) where the line
+    of sight reaches `out` m out on the arm side (base_link y = -out), or None if the pan
+    does not look to that side (or only reaches it beyond `max_dist` m). eye: the
+    camera's xyz in base_link. One fixed tilt (-0.7 rad from 1.27 m: 0.64 m away) left the
+    far side of a tape 1.2 m away out of view: only one strip was seen."""
+    side = -math.sin(pan)  # > 0: toward -y
+    if side <= 0.0:
+        return None
+    dist = (float(eye[1]) + out) / side  # along the line of sight, on the floor plane
+    if not 0.0 < dist <= max_dist:
+        return None
+    return math.atan2(z - float(eye[2]), dist)
+
+
 def reach_for(target_y, arm_c):
     """Arm extension that puts the grasp point at base_link y = target_y (< 0: the arm
     side). arm_c: grasp point distance beyond the extension (CupRobot.arm_offsets()["c"])."""
