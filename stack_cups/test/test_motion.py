@@ -108,3 +108,14 @@ def test_speed_limited_head_and_arm_fall_back_when_their_caps_are_off():
                           dict(CAPS, max_head_speed_rad=0.0, max_arm_speed_m=0.0))
     assert out["joint_head_pan"] == (-1.0, 0.3, 0.6)
     assert out["wrist_extension"] == (0.2, 0.05, 0.1)
+
+
+def test_polygons_go_to_odom_and_back():
+    pose = (0.924, 0.02, np.radians(3.0))
+    corners = np.array([[-0.26, -0.56], [0.24, -0.56], [0.24, -0.95], [-0.26, -0.95]])
+    odom = M.poly_to_odom(corners, pose)
+    assert odom[0] == pytest.approx(M.base_to_odom(corners[0], pose))
+    assert M.poly_to_base(odom, pose) == pytest.approx(corners)
+    # the base drove 0.5 m back: the same corners are 0.5 m further ahead of it
+    back = (pose[0] - 0.5 * np.cos(pose[2]), pose[1] - 0.5 * np.sin(pose[2]), pose[2])
+    assert M.poly_to_base(odom, back) == pytest.approx(corners + [0.5, 0.0])

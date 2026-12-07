@@ -188,6 +188,15 @@ class CarryToStack(Task):
             self.tape_at = np.array(m["odom_point"], dtype=float)
         return m
 
+    def remember_tape(self, m):
+        """Keep the taped area in odom on the robot (Task.ROBOT_ATTRS) for the next cup's
+        find_cup, unless the look was bigger than the tape (other blue joined to it)."""
+        c = self.cfg
+        if "pose" not in m or TP.oversize(m, c["tape_length"], c["tape_width"],
+                                          c["tape_size_tol"]):
+            return
+        self.tape_odom = M.poly_to_odom(m["corners"], m["pose"])
+
     def describe(self, m, offs):
         t = m["tape"]
         return (f"tape center at base ({t[0]:+.3f}, {t[1]:+.3f}, {t[2]:.3f}) m, "
@@ -488,6 +497,7 @@ class CarryToStack(Task):
                     raise RuntimeError(f"lost the tape at the end: {self.camera.last_miss}")
                 ext = self.check_reach(m, offs)
                 self.check_cup("at the end")
+                self.remember_tape(m)
                 self.log(f"[FINAL] {self.describe(m, offs)}; the center is {ext:.3f} m of "
                          f"arm extension away")
                 dx = m["tape"][0] - offs["x"]

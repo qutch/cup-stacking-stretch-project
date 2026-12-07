@@ -6,8 +6,10 @@ a started CupRobot, and stack_pyramid runs all three, cup after cup, on one node
 process, imports, driver connections and camera, TF and odometry waits for every step.
 """
 
-# Attributes the robot's own code reads: a step setting one sets it on the robot
-ROBOT_ATTRS = frozenset({"on_idle"})
+# Attributes a step sets on the robot, not on itself: on_idle (the robot's own code reads
+# it) and tape_odom (carry_to_stack's last look at the taped area, as 4 odom xy corners,
+# for the next cup's find_cup: steps of one run share the robot)
+ROBOT_ATTRS = frozenset({"on_idle", "tape_odom"})
 
 
 class Task:

@@ -188,3 +188,16 @@ def test_a_cup_in_the_tape_rectangle_is_not_loose():
     assert P.choose_cup([pyramid_cup], area)[0] is None
     assert P.merge_areas(None, None) is None
     assert P.merge_areas(strip, None).shape == (4, 2)
+
+
+def test_a_placed_cup_with_the_tape_out_of_view_is_not_loose():
+    # Real robot, Dec 7: searching for cup 2 beside the pyramid, the tape was out of view
+    # and the cup on it (base -0.063, -0.663) was picked; the area the carry saw covers it
+    known = np.array([[-0.29, -0.53], [0.21, -0.53], [0.21, -0.92], [-0.29, -0.92]],
+                     np.float32)
+    placed = {"cup": np.array([-0.063, -0.663, 0.79])}
+    loose = {"cup": np.array([-0.56, -0.64, 0.79])}
+    assert P.choose_cup([placed, loose], None)[0] is placed  # the mistake
+    area = P.merge_areas(None, None, known)
+    assert P.choose_cup([placed, loose], area)[0] is loose
+    assert P.choose_cup([placed], area)[0] is None

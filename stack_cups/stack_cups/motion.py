@@ -82,6 +82,16 @@ def odom_to_base(p_xy, pose):
     return np.array([c * dx + s * dy, -s * dx + c * dy])
 
 
+def poly_to_odom(poly, pose):
+    """A polygon's corners (Nx2 xy) in base_link -> in odom, given the base pose."""
+    return np.array([base_to_odom(p, pose) for p in np.asarray(poly, dtype=float)])
+
+
+def poly_to_base(poly, pose):
+    """A polygon's corners (Nx2 xy) in odom -> in base_link, given the base pose."""
+    return np.array([odom_to_base(p, pose) for p in np.asarray(poly, dtype=float)])
+
+
 LINEAR_JOINTS = ("joint_lift", "wrist_extension", "joint_arm")
 HEAD_JOINTS = ("joint_head_pan", "joint_head_tilt")
 ARM_JOINTS = ("wrist_extension", "joint_arm")

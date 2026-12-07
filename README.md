@@ -193,7 +193,9 @@ of every cup. It sets `grasp:=true`, `hold_windows:=false`,
 `carry_steps:=find_tape,square,align` and `place_flip:=false` for the steps itself, and
 stops at the first step that does not end DONE, with the cup to carry on from
 (`pyramid_first_cup`). Each log line names its step (`[stack_pyramid.find_cup]`), and
-`[PYRAMID]` lines give each step's and each cup's time. `sim/run_stack_loop.sh` and
+`[PYRAMID]` lines give each step's and each cup's time. The carry's last look at the tape
+is kept (in odom) for the next cup's `find_cup`, which counts the cups inside it as
+placed even with the tape out of view. `sim/run_stack_loop.sh` and
 `robot/run_stack_loop_robot.sh` run it with their checks and a log per run.
 
 ```bash

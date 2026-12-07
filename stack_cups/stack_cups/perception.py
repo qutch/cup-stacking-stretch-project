@@ -600,10 +600,14 @@ def measure_cup(img, depth, K_color, K_depth, T_base, T_cd, full=True, target=No
         # The widest flat blue patch and the rectangle fitted to the tape, together: with
         # cups standing on the tape the patch can be only part of it, and a cup in the
         # pyramid was then taken for a loose one and picked (real robot)
+        # known_tape: where the last carry saw the whole tape (base_link xy), for views
+        # with the tape out of sight: from beside the pyramid, a placed cup at the edge of
+        # the view was taken for a loose one and picked (real robot, Dec 7)
         area = merge_areas(
             tape_area(depth, K_depth, img, K_color, T_base, T_cd, o.get("tape")),
             tape_rectangle(img, depth, K_color, K_depth, T_base, T_cd, o.get("tape"),
-                           o.get("tape_size")))
+                           o.get("tape_size")),
+            o.get("known_tape"))
     chosen, why = choose_cup(cups, area, target, o.get("track_radius", 0.08),
                              o.get("max_out"))
     out["tape_area"] = area

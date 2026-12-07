@@ -113,3 +113,12 @@ def test_apply_overrides():
     assert cfg["grasp"] is False
     with pytest.raises(KeyError, match="grsap"):
         apply_overrides(cfg, {"grsap": True})
+
+
+def test_the_carrys_taped_area_reaches_the_next_cups_find_cup():
+    """carry_to_stack sets tape_odom; find_cup, a new step on the same robot, reads it."""
+    robot = FakeRobot()
+    carry, find = Step(robot), Step(robot)
+    assert getattr(find, "tape_odom", None) is None
+    carry.tape_odom = "corners"
+    assert robot.tape_odom == "corners" and find.tape_odom == "corners"
