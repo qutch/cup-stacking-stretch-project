@@ -82,6 +82,10 @@ FIND_CUP = {
     # gives way, so the fingers never stop on it; at 0 they crushed it flat. 0 = off.
     "gripper_effort_rise": 0.0,
     "gripper_step": 0.05,
+    # finger units/s: > 0 closes in one move at this speed, watching joint_states for the
+    # same contacts as the steps (CupRobot.close_gripper_continuous, grip.py); 0 = in
+    # gripper_steps (the sim: not tried there)
+    "gripper_close_speed": 0.0,
     # finger units: a touch less than this short of gripper_closed is the fingertips
     # meeting, not a cup (closed on nothing)
     "grasp_min_open": 0.05,  # finger units per closing step (smaller: a gentler first touch)

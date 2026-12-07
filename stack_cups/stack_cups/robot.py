@@ -57,6 +57,7 @@ from rclpy.time import Time
 from std_msgs.msg import Bool, Empty
 
 from stack_cups import motion, params
+from stack_cups.grip import CloseWatch
 from stack_cups.perception import quat_to_mat
 
 
@@ -99,6 +100,14 @@ CLOCK_STALL_S = 60.0
 # differ, and a gripper closing on a cup stops short of its target on purpose)
 GRIPPER_JOINTS = ("joint_gripper_finger_left", "joint_gripper_finger_right",
                   "gripper_aperture")
+# The driver (stretch_core GripperCommandGroup) converts a gripper goal's position from
+# finger units to the motor's percent, but passes its velocity and acceleration on to
+# stretch_body unconverted, as the Dynamixel's own rad/s. Motor rad per finger unit:
+# 2 x 0.171 m aperture per finger rad x 70 pct / 0.09 m (hello_helpers GripperConversion)
+# = 266 pct, x 52.12 ticks per pct (stretch_gripper zero_t 5212, range_t from 0) x
+# 2 pi / 4096 rad per tick = 21.3. The motor's default 4 rad/s is then ~0.19 finger units/s.
+GRIPPER_MOTOR_RAD_PER_FINGER = 21.3
+GRIPPER_ACCEL_PER_SPEED = 3.0  # acceleration = 3 x speed: full speed in ~0.33 s
 
 
 WRIST_YAW = "joint_wrist_yaw"
@@ -335,21 +344,7 @@ class CupRobot(hm.HelloNode):
             return
         goal_pose = self.driver_pose(pose if grip else self._speed_limited(pose),
                                      self.yaw_offset())
-        future = self.move_to_pose(goal_pose, blocking=False)
-        if future is None:
-            raise RuntimeError(f"invalid move (see the move_to_pose error above): {pose}")
-        try:
-            handle = self.wait_future(future, timeout)
-        except BaseException:
-            # stopped before the goal was even accepted: cancel it as soon as it is
-            _cancel_when_accepted(future)
-            raise
-        if handle is None:
-            # not answered in time, but it may still be accepted later: don't let it run
-            _cancel_when_accepted(future)
-            raise RuntimeError(f"move not answered in {timeout:.0f} s: {pose}")
-        if not handle.accepted:
-            raise RuntimeError(f"move rejected: {pose}")
+        handle = self._send(goal_pose, pose, timeout)
         self._goal = handle
         try:
             result = self.wait_future(handle.get_result_async(), timeout)
@@ -417,6 +412,26 @@ class CupRobot(hm.HelloNode):
                 missed[joint] = (round(float(target), 3), round(actual, 3))
         return missed
 
+    def _send(self, goal_pose, pose, timeout):
+        """Send `goal_pose` (driver angles) without waiting for it to finish; returns the
+        accepted goal handle. `pose` is only for the error messages."""
+        future = self.move_to_pose(goal_pose, blocking=False)
+        if future is None:
+            raise RuntimeError(f"invalid move (see the move_to_pose error above): {pose}")
+        try:
+            handle = self.wait_future(future, timeout)
+        except BaseException:
+            # stopped before the goal was even accepted: cancel it as soon as it is
+            _cancel_when_accepted(future)
+            raise
+        if handle is None:
+            # not answered in time, but it may still be accepted later: don't let it run
+            _cancel_when_accepted(future)
+            raise RuntimeError(f"move not answered in {timeout:.0f} s: {pose}")
+        if not handle.accepted:
+            raise RuntimeError(f"move rejected: {pose}")
+        return handle
+
     def joint_pos(self, name):
         """The joint's position from joint_states; the wrist yaw less wrist_yaw_offset."""
         js = self.joint_state
@@ -450,9 +465,11 @@ class CupRobot(hm.HelloNode):
         return None
 
     def close_gripper(self, closed, squeeze, max_effort=0.0, step=0.05, stall_tol=0.01,
-                      effort_rise=0.0, baseline_steps=2, min_open=0.0):
+                      effort_rise=0.0, baseline_steps=2, min_open=0.0, speed=0.0):
         """Close the gripper until it touches something, then squeeze a little (roadmap 1.7).
 
+        With `speed` > 0 (finger units/s): in one move, watching joint_states as it goes
+        (close_gripper_continuous). Otherwise step by step, as follows.
         Closes in `step`s toward `closed` (finger units). Contact is when, after a step:
         - the fingers stopped `stall_tol` short of the command (something stiff), or
         - |effort| passed `max_effort` (> 0), or
@@ -467,6 +484,9 @@ class CupRobot(hm.HelloNode):
         the real robot their effort rose past effort_rise at -0.099 of -0.100, and the run
         reported a cup it did not hold). Returns (finger position, contact), and
         keeps the free-closing effort in self.grip_effort_base (None if not reported)."""
+        if speed > 0.0:
+            return self.close_gripper_continuous(closed, squeeze, speed, max_effort,
+                                                 effort_rise, min_open)
         joint = "joint_gripper_finger_left"
         pos = self.joint_pos(joint)
         if pos is None:
@@ -504,6 +524,83 @@ class CupRobot(hm.HelloNode):
                 return self.wait_joint_still(joint) or self.joint_pos(joint), True
         log(f"gripper closed to {pos:+.3f} without touching anything")
         return pos, False
+
+    def close_gripper_continuous(self, closed, squeeze, speed, max_effort=0.0,
+                                 effort_rise=0.0, min_open=0.0):
+        """close_gripper in one move: one goal toward `closed` at `speed` finger units/s,
+        joint_states checked every 0.02 s by a grip.CloseWatch (the same contact rules
+        as the step-by-step close, see grip.py). On contact the goal is cancelled (the
+        real driver then holds the gripper where it is) and the gripper holds at the
+        contact position minus `squeeze`. The step-by-step close took ~0.75 s per 0.025
+        finger units (5-6 s to the cup on the real robot); this ~1.5 s. Returns (finger
+        position, contact) and sets self.grip_effort_base, as close_gripper does."""
+        joint = "joint_gripper_finger_left"
+        start = self.joint_pos(joint)
+        if start is None:
+            raise RuntimeError(f"no {joint} in joint_states")
+        self.grip_effort_base = None
+        self.check_stop()
+        if self.rcfg["switch_modes"]:
+            self.set_driver_mode("position")
+        watch = CloseWatch(closed, effort_rise=effort_rise, max_effort=max_effort,
+                           min_open=min_open)
+        # the driver passes the speed on to the gripper's motor unconverted (motor rad/s)
+        v = speed * GRIPPER_MOTOR_RAD_PER_FINGER
+        goal = {joint: (float(closed), v, GRIPPER_ACCEL_PER_SPEED * v)}
+        timeout = 3.0 + 2.0 * max(start - closed, 0.0) / speed
+        t0 = self.now()
+        handle = self._send(goal, goal, 10.0)
+        self._goal = handle
+        result = handle.get_result_async()
+        seen, out = None, None
+        try:
+            while out is None:
+                self._idle(0.02)
+                js = self.joint_state
+                stamp = (js.header.stamp.sec, js.header.stamp.nanosec)
+                key = stamp if any(stamp) else self.now()  # no stamp: every poll
+                if key != seen:
+                    seen = key
+                    t = stamp[0] + stamp[1] * 1e-9 if any(stamp) else self.now()
+                    out = watch.add(t, self.joint_pos(joint), self.joint_effort(joint))
+                if out is None and (result.done() or self.now() - t0 > timeout):
+                    why = ("the goal ended" if result.done()
+                           else f"not decided in {timeout:.1f} s")
+                    out = watch.finish(self.now(), self.joint_pos(joint),
+                                       self.joint_effort(joint), why)
+            if out["why"] == "reached closed":
+                self.wait_future(result, 2.0)  # let it close the last 0.02
+            if not result.done():
+                _cancel(handle)
+                self.wait_future(result, 2.0)
+        except BaseException:
+            _cancel(handle)
+            raise
+        finally:
+            self._goal = None
+        took = self.now() - t0
+        self.grip_effort_base = watch.free_effort()
+        stopped = self.wait_joint_still(joint) or self.joint_pos(joint)
+        hold = max(out["pos"] - squeeze, closed) if out["contact"] else None
+        if hold is not None:
+            self._move_gripper(joint, hold)
+            pos = self.wait_joint_still(joint) or self.joint_pos(joint)
+        else:
+            pos = stopped
+        moved = start - out["pos"]
+        t_move = out["t"] - watch.samples[0][0] if watch.samples else 0.0
+
+        def fmt(e):
+            return "n/a" if e is None else f"{e:+.1f}"
+        self.get_logger().info(
+            f"gripper close at {speed:.2f}/s: {start:+.3f} -> {out['pos']:+.3f} in "
+            f"{took:.2f} s ({moved / t_move if t_move > 0 else 0.0:.2f}/s measured), "
+            f"{len(watch.samples)} samples at {watch.rate():.0f}/s, free-close effort "
+            f"{fmt(watch.free_effort())}, effort {fmt(out['effort'])} at the stop; "
+            f"{'contact' if out['contact'] else 'no contact'}: {out['why']}; stopped at "
+            f"{stopped:+.3f} ({out['pos'] - stopped:+.3f} past it)"
+            + (f", holding at {hold:+.3f}, now {pos:+.3f}" if hold is not None else ""))
+        return pos, out["contact"]
 
     def _move_gripper(self, joint, target):
         """Command the gripper. A goal it cannot reach because the fingers stopped on

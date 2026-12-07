@@ -46,6 +46,7 @@
     gripper_effort_rise: 0.0  # the sim reports no gripper effort
     grasp_min_open: 0.05
     gripper_step: 0.05
+    gripper_close_speed: 0.0  # in gripper_steps
     grasp_check_lift: 0.08      # > grasp point to cup top
     grasp_slip_tol: 0.01
     carry_clearance: 0.05

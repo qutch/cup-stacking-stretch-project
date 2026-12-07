@@ -145,6 +145,7 @@ sets any parameter.
 |---|---|---|---|
 | `steps` | `all` | `all` | Run only these steps: any of `aim_head,ready,align,reach,carry` (`carry` needs `grasp`) |
 | `grasp` | `false` | `false` | Close the gripper at the end |
+| `gripper_close_speed` | `0.0` | `0.15` | Close the gripper in one move at this speed (finger units/s), watching for contact as it goes; `0.0`: in `gripper_step`s |
 | `step_confirm` | `false` | `true` | Before each step, wait for Enter or `/stack_cups/continue` |
 | `show_windows` | `true` | `true` | Show the camera and red-mask debug windows |
 | `max_base_speed` | `0.3` | `0.1` | Base speed cap, m/s |
@@ -355,7 +356,13 @@ the other joints take `move_to_pose` goals):
 In MuJoCo tests the cup is located within about 1 cm and the table within about 1 cm, and
 ALIGN lines the arm up with the cup within about 1 cm. With `grasp:=true` the gripper
 closes until the fingers stop on the cup and squeezes `gripper_squeeze` past that
-(roadmap 1.7); then the lift rises `grasp_check_lift` (8 cm) and the run fails unless the
+(roadmap 1.7). It closes in `gripper_step`s, or with `gripper_close_speed` > 0 (the robot:
+0.15) in one move while `grip.CloseWatch` checks every joint_states sample for the same
+contacts: an effort rise of `gripper_effort_rise` over the free close, a stall, or the
+fingertips meeting; then it cancels the move and holds `gripper_squeeze` past the touch.
+That takes about 1.5 s instead of 5-10 s. Each close logs one `gripper close at` line
+(where it stopped, why, and how far past the touch); `-p gripper_close_speed:=0.0` goes
+back to the steps; then the lift rises `grasp_check_lift` (8 cm) and the run fails unless the
 fingers stay where they were (roadmap 1.8). A 20 g task-scene cup was lifted and carried
 (it moved 28 cm with the arm when it retracted). A reach that is blocked short of the cup
 is a failure, not `[DONE]`.
