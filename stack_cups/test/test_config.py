@@ -60,6 +60,9 @@ def test_robot_values_are_slow_and_without_sim_workarounds():
     assert robot["max_base_speed"] <= sim["max_base_speed"]
     assert robot["v_max"] <= robot["max_base_speed"] and robot["v_max"] <= sim["v_max"]
     assert robot["max_joint_speed_m"] > 0.0 and robot["max_joint_speed_rad"] > 0.0
+    # within the driver's "default" profiles (head 3.0 rad/s, arm 0.14 m/s)
+    assert 0.0 < robot["max_head_speed_rad"] <= 3.0
+    assert 0.0 < robot["max_arm_speed_m"] <= 0.14
     assert robot["max_turn_rate"] <= sim["max_turn_rate"]
     assert robot["w_max"] <= robot["max_turn_rate"] and robot["w_max"] <= sim["w_max"]
     # the sim's map poses mean nothing on the robot's map: no navigating until measured

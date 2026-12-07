@@ -149,6 +149,7 @@ sets any parameter.
 | `show_windows` | `true` | `true` | Show the camera and red-mask debug windows |
 | `max_base_speed` | `0.3` | `0.1` | Base speed cap, m/s |
 | `max_joint_speed_m`, `max_joint_speed_rad` | off | `0.05`, `0.3` | Lift/arm (m/s) and head/wrist (rad/s) speed caps |
+| `max_head_speed_rad`, `max_arm_speed_m` | off | `1.0`, `0.14` | Faster caps for the head camera and the arm (0 = use the two above) |
 | `cup_height`, `cup_rim_diameter`, ... | 16 oz cup | 16 oz cup | Cup size (placeholder until the real cups are measured) |
 
 Every parameter, with comments, is in `stack_cups/config/sim.yaml` and `robot.yaml`; the

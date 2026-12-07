@@ -24,6 +24,8 @@
     wrist_yaw_offset: 0.0
     max_joint_speed_m: 0.0    # the sim ignores joint speeds
     max_joint_speed_rad: 0.0
+    max_head_speed_rad: 0.0
+    max_arm_speed_m: 0.0
     step_confirm: false
 
     # ---------------------------------------------------------------- find_cup

@@ -80,3 +80,31 @@ def test_robust_center_can_drop_a_few_bad_samples():
     # two cups half and half: no majority, still a failure
     mixed = np.array([[0.50, -0.6, 0.8]] * 3 + [[0.95, -0.6, 0.8]] * 3)
     assert not M.robust_center(mixed, max_spread=0.03, min_agree=0.6)[2]
+
+
+# ---------------------------------------------------------------- joint speed caps
+CAPS = {"max_joint_speed_m": 0.05, "max_joint_speed_rad": 0.3,
+        "max_head_speed_rad": 1.0, "max_arm_speed_m": 0.14}
+
+
+def test_speed_limited_off_when_joint_caps_are_off():
+    pose = {"joint_head_pan": -1.0, "wrist_extension": 0.2}
+    assert M.speed_limited(pose, dict(CAPS, max_joint_speed_m=0.0)) is pose
+
+
+def test_speed_limited_head_and_arm_use_their_own_caps():
+    out = M.speed_limited({"joint_head_pan": -1.0, "joint_head_tilt": -0.6,
+                           "wrist_extension": 0.2, "joint_lift": 0.8,
+                           "joint_wrist_yaw": 0.1}, CAPS)
+    assert out["joint_head_pan"] == (-1.0, 1.0, 2.0)
+    assert out["joint_head_tilt"] == (-0.6, 1.0, 2.0)
+    assert out["wrist_extension"] == (0.2, 0.14, 0.28)
+    assert out["joint_lift"] == (0.8, 0.05, 0.1)  # the lift keeps max_joint_speed_m
+    assert out["joint_wrist_yaw"] == (0.1, 0.3, 0.6)  # the wrist keeps max_joint_speed_rad
+
+
+def test_speed_limited_head_and_arm_fall_back_when_their_caps_are_off():
+    out = M.speed_limited({"joint_head_pan": -1.0, "wrist_extension": 0.2},
+                          dict(CAPS, max_head_speed_rad=0.0, max_arm_speed_m=0.0))
+    assert out["joint_head_pan"] == (-1.0, 0.3, 0.6)
+    assert out["wrist_extension"] == (0.2, 0.05, 0.1)

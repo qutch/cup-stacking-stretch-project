@@ -20,7 +20,8 @@ move_to_pose, mode switching, stop/stow, tf2_buffer and joint_state. This layer 
     sets the base speed to 0 at once, cancels the arm move in progress, calls the
     driver's /stop_the_robot, and makes every wait raise StopRequested. Base speeds and
     turn rates are capped at max_base_speed and max_turn_rate; joint moves can carry
-    speed limits (max_joint_speed_*);
+    speed limits (max_joint_speed_*, with max_head_speed_rad and max_arm_speed_m for
+    the head camera and the arm);
     confirm() pauses before a step when step_confirm is set.
 Parameters: stack_cups/params.py (ROBOT), set per platform in config/*.yaml.
 
@@ -98,7 +99,6 @@ CLOCK_STALL_S = 60.0
 # differ, and a gripper closing on a cup stops short of its target on purpose)
 GRIPPER_JOINTS = ("joint_gripper_finger_left", "joint_gripper_finger_right",
                   "gripper_aperture")
-LINEAR_JOINTS = ("joint_lift", "wrist_extension", "joint_arm")
 
 
 WRIST_YAW = "joint_wrist_yaw"
@@ -307,15 +307,9 @@ class CupRobot(hm.HelloNode):
     # ------------------------------------------------------------------- joints
     def _speed_limited(self, pose):
         """The pose with (position, speed, acceleration) per joint if joint speed limits
-        are set (max_joint_speed_m and _rad both > 0), else unchanged."""
-        lin, rot = self.rcfg["max_joint_speed_m"], self.rcfg["max_joint_speed_rad"]
-        if lin <= 0.0 or rot <= 0.0:
-            return pose
-        out = {}
-        for joint, x in pose.items():
-            v = lin if joint in LINEAR_JOINTS else rot
-            out[joint] = (float(x), v, 2.0 * v)
-        return out
+        are set (max_joint_speed_m and _rad both > 0), else unchanged. The head and the
+        arm use max_head_speed_rad and max_arm_speed_m instead when those are > 0."""
+        return motion.speed_limited(pose, self.rcfg)
 
     def move(self, pose, timeout=30.0):
         """move_to_pose that raises RuntimeError unless every joint reaches its target.

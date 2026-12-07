@@ -30,6 +30,11 @@ ROBOT = {
     # The sim ignores them; on the robot they keep the first runs slow.
     "max_joint_speed_m": 0.0,  # m/s for joint_lift and wrist_extension
     "max_joint_speed_rad": 0.0,  # rad/s for the head and wrist joints
+    # Faster caps for the head camera (pan, tilt) and the arm (wrist_extension), used in
+    # place of the above while those are on; 0 = use max_joint_speed_*. Acceleration is
+    # twice the speed, as for every capped joint.
+    "max_head_speed_rad": 0.0,
+    "max_arm_speed_m": 0.0,
     "step_confirm": False,  # wait for Enter or /stack_cups/continue before each step
 }
 
