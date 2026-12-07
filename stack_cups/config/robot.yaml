@@ -64,10 +64,13 @@
     red_min_area: 100
     ignore_taped: true
     cup_max_out: 1.2          # m out on the arm side: farther is out of reach
-    tape_hue_min: 95         # blue tape; check the real tape colour
-    tape_hue_max: 130
-    tape_sat_min: 120
-    tape_val_min: 60
+    # The lab's tape is pale blue: H 101-106, S 47-124, V 178-219 (Dec 7, ~1.2 m away).
+    # The sim's 95-130 / 120 / 60 passed ~5% of it (one strip at a time). The table's
+    # edge (H 96-101, S 51-78, V 133-149) and the carpet (V ~36) stay out by V.
+    tape_hue_min: 98
+    tape_hue_max: 115
+    tape_sat_min: 40
+    tape_val_min: 160
     track_radius: 0.08
     split_min_rise: 0.015
     navigate: false
@@ -136,8 +139,8 @@
     tape_search_out: 0.75     # the tape's center was 0.71-0.79 m out in every carry
     tape_search_z: 0.73       # table top 0.726-0.736 m
     tape_max_spread: 0.03     # robot: 10 samples of the tape at ~0.9 m spread 1.5 cm
-    tape_length: 0.50         # measured on the robot: 0.50 x 0.39 m (outer edge)
-    tape_width: 0.39
+    tape_length: 0.545        # outer edge from the table plane (tape.plane_points), Dec 7;
+    tape_width: 0.405         # depth on the tape alone read it 0.50 x 0.39 (edges missed)
     tape_size_tol: 0.06       # partial views read 0.84 x 0.41, 0.49 x 0.03 m
     tape_far_x: 0.65          # Dec 7: from 0.86 and 0.90 m the edge read +4 -> -4 and
     tape_near_x: 0.45         # +3 -> +9 -> +11 deg and the tape was lost; 0.55 m: 0.0 deg

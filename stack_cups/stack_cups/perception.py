@@ -489,7 +489,8 @@ def tape_rectangle(img, depth, K_color, K_depth, T_base, T_cd, opts=None, size=N
     width, tol) of the tape: a rectangle bigger than that is None (tape.oversize). A
     smaller one is kept: it is part of the tape, e.g. with the rest out of view."""
     from stack_cups import tape as TP  # tape.py imports this module
-    found = TP.locate_tape(img, depth, K_color, K_depth, T_base, T_cd, colour=opts)
+    found = TP.locate_tape(img, depth, K_color, K_depth, T_base, T_cd, colour=opts,
+                           size=None if size is None else size[:2])
     if "tape" not in found or (size is not None and TP.oversize(found, *size)):
         return None
     return np.asarray(found["corners"], dtype=np.float32).reshape(-1, 2)

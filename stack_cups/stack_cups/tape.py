@@ -2,12 +2,21 @@
 so it is easy to test.
 
 The stacking area is a rectangle outlined with blue tape on the table. From one color +
-depth frame: the tape-coloured pixels (perception.tape_mask, the same colour that find_cup
-uses to skip placed cups; the tape_* parameters), the depth points that land on them (moved
-into base_link), only those at the tape's height, then the smallest rectangle around them
-(cv2.minAreaRect). That gives the area's center and the direction of its edges, also when
-part of the tape is hidden (e.g. by the cup in the gripper): the rectangle only needs the
-tape's corners.
+depth frame (locate_tape):
+  1. the tape-coloured pixels (perception.tape_mask, the same colour that find_cup uses
+     to skip placed cups; the tape_* parameters), as blobs in the image;
+  2. the depth points that land on them (moved into base_link) give the table's height
+     (refined from the table around them), and keep only the blobs whose depth points
+     mostly lie at it: the tape is flat on the table, people, stools and windows are not;
+  3. every pixel of those blobs is moved onto that plane along its camera ray (plane_points);
+  4. the points join into patches, the one that best fits the tape (its size if known,
+     else the widest) is the tape, and the smallest rectangle around it
+     (cv2.minAreaRect) gives the area's center, size and the direction of its edges, also
+     when part of the tape is hidden (e.g. by the cup in the gripper).
+Step 3 is what makes it steady: on the robot only ~1,000 of the ~34,000 tape pixels in a
+frame had a depth point of their own (thin tape, far and at a low angle), and patches
+built from those were 0.51-0.93 m long frame to frame; from the plane, 6 of 6 frames
+agreed within 2 mm and 0.1 deg.
 """
 
 import cv2
@@ -158,30 +167,126 @@ def size_mismatch(found, length, width, tol):
             f"{want[1]:.2f} x {want[0]:.2f} m (+/- {tol:.2f}): {why}")
 
 
+AGREE = 0.6  # a blob is on the table if this share of its depth points is at its height
+MIN_CHECK = 10  # depth points a blob needs to be checked (fewer: left out)
+MAX_RAY = 3.0  # m: pixels whose ray meets the table farther than this are left out
+
+
+def color_to_base(T_base, T_cd):
+    """(R, t) color optical -> base_link, from depth optical -> base_link and depth
+    optical -> color optical."""
+    (Rb, tb), (Rcd, tcd) = T_base, T_cd
+    R = np.asarray(Rb, float) @ np.asarray(Rcd, float).T
+    return R, np.asarray(tb, float) - R @ np.asarray(tcd, float)
+
+
+def plane_points(img, depth, K_color, K_depth, T_base, T_cd, step=2, colour=None,
+                 flat_tol=PLANE_TOL):
+    """The tape's pixels moved onto the table plane (see the module doc, steps 1-3):
+    (Nx3 base_link points or None, table height or why, mask)."""
+    mask = P.tape_mask(img, **(colour or {}))
+    h, w = mask.shape[:2]
+    pts = P.backproject(depth, K_depth, step=step)
+    if len(pts) == 0:
+        return None, "no depth points", mask
+    uv = np.round(P.project(P.to_base(pts, *T_cd), K_color)).astype(int)
+    inside = (uv[:, 0] >= 0) & (uv[:, 0] < w) & (uv[:, 1] >= 0) & (uv[:, 1] < h)
+    pts, uv = P.to_base(pts[inside], *T_base), uv[inside]
+    on_blue = mask[uv[:, 1], uv[:, 0]] > 0
+    blue, uvb = pts[on_blue], uv[on_blue]
+    if len(blue) < MIN_CHECK:
+        return None, (f"too little blue tape in view ({int(np.count_nonzero(mask))} blue "
+                      f"pixels, {len(blue)} depth points on them)"), mask
+    levels, counts = np.unique(np.round(blue[:, 2] / 0.01), return_counts=True)
+    z = float(levels[np.argmax(counts)] * 0.01)
+    # the blobs whose depth points mostly lie at that height
+    n, labels = cv2.connectedComponents((mask > 0).astype(np.uint8), connectivity=8)
+    blob = labels[uvb[:, 1], uvb[:, 0]]
+    flat = np.abs(blue[:, 2] - z) < flat_tol
+    total = np.bincount(blob, minlength=n)
+    level = np.bincount(blob, weights=flat, minlength=n)
+    keep = (total >= MIN_CHECK) & (level >= AGREE * np.maximum(total, 1))
+    keep[0] = False
+    on_table = keep[labels]
+    if not on_table.any():
+        return None, f"no blue blob lies flat on the table (at {z:.3f} m)", mask
+    # the table's height from the table around those blobs (not the tape: its own depth
+    # is the noisiest), if there is enough of it
+    near = cv2.dilate(on_table.astype(np.uint8), np.ones((31, 31), np.uint8)) > 0
+    around = near[uv[:, 1], uv[:, 0]] & ~on_blue & (np.abs(pts[:, 2] - z) < 0.05)
+    if np.count_nonzero(around) >= MIN_POINTS:
+        z = float(np.median(pts[around, 2]))
+    vs, us = np.nonzero(on_table[::step, ::step])
+    vs, us = vs * step, us * step
+    K = np.asarray(K_color, float).reshape(3, 3)
+    rays = np.stack([(us - K[0, 2]) / K[0, 0], (vs - K[1, 2]) / K[1, 1], np.ones(len(us))],
+                    axis=1)
+    R, t = color_to_base(T_base, T_cd)
+    d = rays @ R.T
+    with np.errstate(divide="ignore", invalid="ignore"):
+        s = (z - t[2]) / d[:, 2]
+    good = (s > 0) & (s * np.linalg.norm(d, axis=1) < MAX_RAY)
+    return t + s[good, None] * d[good], z, mask
+
+
+def pick_patch(pts, size=None, min_points=MIN_POINTS, cell=PATCH_CELL, bridge=PATCH_BRIDGE):
+    """The tape's patch out of points on the table (plane_points): joined in `cell`-sized
+    steps across gaps up to 2 x `bridge`, thin lines left out first (drop_lines). With
+    `size` (length, width): the patch whose rectangle's sides are closest to it (robot:
+    the edge of another table 2.6 m off was wider than the tape); else the widest. Returns
+    the points or None."""
+    pts = drop_lines(pts, cell)
+    if len(pts) < min_points:
+        return None
+    ij = np.floor((pts[:, :2] - pts[:, :2].min(axis=0)) / cell).astype(int)
+    grid = np.zeros(ij.max(axis=0) + 1, np.uint8)
+    grid[ij[:, 0], ij[:, 1]] = 1
+    r = int(round(bridge / cell))
+    grid = cv2.dilate(grid, np.ones((2 * r + 1, 2 * r + 1), np.uint8))
+    n, labels = cv2.connectedComponents(grid, connectivity=8)
+    part = labels[ij[:, 0], ij[:, 1]]
+    best, best_score = None, None
+    for k in range(1, n):
+        p = pts[part == k]
+        if len(p) < min_points:
+            continue
+        xy = p[:, :2].astype(np.float32)
+        if size is not None:
+            _, sides, _ = cv2.minAreaRect(xy)
+            score = sum(abs(a - b) for a, b in zip(sorted(sides), sorted(size)))
+        else:
+            score = -cv2.contourArea(cv2.convexHull(xy))
+        if best_score is None or score < best_score:
+            best, best_score = p, score
+    return best
+
+
 def locate_tape(img, depth, K_color, K_depth, T_base, T_cd, step=2, min_points=MIN_POINTS,
-                colour=None):
+                colour=None, size=None):
     """The taped area from one color + depth frame (colour: see tape_points).
 
     Returns a dict with img and mask, and when the tape was found: tape (the area's center
     in base_link; z = the tape's height), yaw (direction of the edge closest to base_link's
     x axis, in [-pi/4, pi/4]; turning the base by yaw makes it parallel to that edge),
     length (of that edge, m), width (of the other edge, m), corners (4x2 base_link xy) and
-    n (points used). Otherwise "why" says what went wrong."""
-    pts, mask = tape_points(img, depth, K_color, K_depth, T_base, T_cd, step, colour)
+    n (points used). Otherwise "why" says what went wrong. size: the tape's (length,
+    width), to pick its patch (pick_patch); None or a 0 in it: the widest patch."""
+    pts, z, mask = plane_points(img, depth, K_color, K_depth, T_base, T_cd, step, colour)
     out = {"img": img, "mask": mask}
-    if len(pts) < min_points:
-        out["why"] = (f"too little blue tape in view ({int(np.count_nonzero(mask))} blue pixels, "
-                      f"{len(pts)} depth points on them)")
-        return out
-    pts, z = tape_patch(pts, min_points)
     if pts is None:
         out["why"] = z
+        return out
+    if size is not None and min(size) <= 0.0:
+        size = None
+    pts = pick_patch(pts, size, min_points)
+    if pts is None:
+        out["why"] = f"no patch of {min_points} or more tape points on the table ({z:.3f} m)"
         return out
     rect = cv2.minAreaRect(pts[:, :2].astype(np.float32))
     corners = cv2.boxPoints(rect).astype(float)
     yaw, length, width = rectangle_edges(corners)
     if min(length, width) < MIN_SIDE:
-        out["why"] = (f"the biggest flat blue patch is {length:.2f} x {width:.2f} m: too "
+        out["why"] = (f"the tape's patch is {length:.2f} x {width:.2f} m: too "
                       f"small for the taped area")
         return out
     out.update(tape=np.array([rect[0][0], rect[0][1], z]), yaw=yaw, length=length,

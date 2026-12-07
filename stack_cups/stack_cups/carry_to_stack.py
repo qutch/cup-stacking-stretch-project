@@ -31,6 +31,7 @@ robot's runstop button. With step_confirm, each step waits for /stack_cups/conti
 """
 
 import math
+import os
 import time
 
 import numpy as np
@@ -157,8 +158,10 @@ class CarryToStack(Task):
         c = self.cfg
         colour = {"hue_min": c["tape_hue_min"], "hue_max": c["tape_hue_max"],
                   "sat_min": c["tape_sat_min"], "val_min": c["tape_val_min"]}
+        self.last_snap = snap
         m = TP.locate_tape(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
-                           snap["T_base"], snap["T_cd"], colour=colour)
+                           snap["T_base"], snap["T_cd"], colour=colour,
+                           size=(c["tape_length"], c["tape_width"]))
         if check_size and "tape" in m:
             why = TP.size_mismatch(m, c["tape_length"], c["tape_width"], c["tape_size_tol"])
             if why is not None:
@@ -205,6 +208,28 @@ class CarryToStack(Task):
         if "odom_point" in m:
             self.tape_at = np.array(m["odom_point"], dtype=float)
         return m
+
+    def save_last_snap(self):
+        """Keep the last camera frame looked at for the tape (color, depth, intrinsics,
+        TF, head joints, odometry) in ~/stack_cups_logs/tape_misses/, to replay the
+        detection offline (tape.locate_tape)."""
+        snap = getattr(self, "last_snap", None)
+        if snap is None:
+            return
+        try:
+            out = os.path.expanduser("~/stack_cups_logs/tape_misses")
+            os.makedirs(out, exist_ok=True)
+            path = os.path.join(out, time.strftime("%Y%m%d-%H%M%S") + ".npz")
+            head = [self.joint_pos(j) for j in ("joint_head_pan", "joint_head_tilt")]
+            np.savez_compressed(
+                path, img=snap["img"], depth=snap["depth"], K_color=np.asarray(snap["K_color"]),
+                K_depth=np.asarray(snap["K_depth"]), R_base=snap["T_base"][0],
+                t_base=snap["T_base"][1], R_cd=snap["T_cd"][0], t_cd=snap["T_cd"][1],
+                head=np.array([np.nan if v is None else v for v in head]),
+                odom=np.array(self.odom_pose() or (np.nan,) * 3))
+            self.log(f"[FAILED] the last tape frame is in {path}")
+        except Exception as e:  # noqa: BLE001 - never hide the failure itself
+            self.log(f"[FAILED] could not save the last tape frame: {e}")
 
     def remember_tape(self, m):
         """Keep the taped area in odom on the robot (Task.ROBOT_ATTRS) for the next cup's
@@ -570,6 +595,7 @@ class CarryToStack(Task):
         except Exception as e:  # noqa: BLE001 - report any failure and stop safely
             self.safe_stop()
             self.set_phase("FAILED", str(e))
+            self.save_last_snap()
         finally:
             if self.t_start is not None:
                 self.log(f"[timing] total {self.now() - self.t_start[0]:.1f} s "

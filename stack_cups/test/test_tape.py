@@ -218,3 +218,36 @@ def test_find_cup_drops_a_tape_rectangle_bigger_than_the_tape():
     assert P.tape_rectangle(*args, size=size) is not None
     assert P.tape_rectangle(*args, size=(0.30, 0.20, 0.03)) is None  # it is bigger
     assert P.tape_rectangle(*args, size=(0.80, 0.60, 0.03)) is not None  # part: kept
+
+
+def robot_frame(name="robot_tape_1m.npz"):
+    """A real head-camera frame (stretch-re2-2204, Dec 7; half resolution): the lab's
+    tape ~1.1 m ahead and 0.78 m out, the stools, a window and another table behind it,
+    and the table's bluish edge next to it."""
+    import os
+
+    import cv2
+    z = np.load(os.path.join(os.path.dirname(__file__), "data", name))
+    img = cv2.imdecode(z["jpg"], cv2.IMREAD_COLOR)
+    depth = cv2.imdecode(z["depth_png"], cv2.IMREAD_UNCHANGED).astype(np.float32) / 1000.0
+    return (img, depth, z["K_color"].tolist(), z["K_depth"].tolist(),
+            (z["R_base"], z["t_base"]), (z["R_cd"], z["t_cd"]))
+
+
+ROBOT_TAPE = {"hue_min": 98, "hue_max": 115, "sat_min": 40, "val_min": 160}  # robot.yaml
+
+
+def test_the_real_tape_is_found_whole_from_1_m():
+    # Every tape look failed on the robot this way: one strip of the tape, too thin
+    m = T.locate_tape(*robot_frame(), step=1, colour=ROBOT_TAPE, size=(0.545, 0.405))
+    assert "why" not in m, m.get("why")
+    assert m["tape"][:2] == pytest.approx([1.087, -0.775], abs=0.02)
+    assert (m["length"], m["width"]) == pytest.approx((0.545, 0.405), abs=0.03)
+    assert abs(math.degrees(m["yaw"])) < 1.5
+    assert T.size_mismatch(m, 0.545, 0.405, 0.06) is None
+
+
+def test_the_sim_colours_see_only_a_strip_of_the_real_tape():
+    sim = {"hue_min": 95, "hue_max": 130, "sat_min": 120, "val_min": 60}
+    m = T.locate_tape(*robot_frame(), step=1, colour=sim)
+    assert "tape" not in m and "too small" in m["why"]

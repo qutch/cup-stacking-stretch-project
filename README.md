@@ -494,9 +494,15 @@ Phases (each logged as it starts):
    robot includes the arm and the cup (from TF), so its paths keep them clear of obstacles;
    afterwards it goes back to the stowed 0.22 m circle. If the cup falls out or the gripper
    lets go, the robot stops at once.
-4. **FIND_TAPE** (2.1): the head looks where the tape should be; the depth points on the blue
-   pixels give the taped area's center and the direction of its edges (`tape.py`). Only the
-   tape's corners are needed, so the cup in the gripper may hide part of it.
+4. **FIND_TAPE** (2.1): the head looks where the tape should be. The depth points on the
+   blue pixels give the table's height and keep only the blue blobs lying flat on it; every
+   pixel of those is then moved onto the table plane along its camera ray, and the
+   rectangle around them gives the taped area's center, size and the direction of its
+   edges (`tape.py`). Only the tape's corners are needed, so the cup in the gripper may
+   hide part of it. On the robot only ~3% of the tape's pixels had a depth point of their
+   own; from those alone it read 0.51-0.93 m long frame to frame, from the plane within
+   2 mm. The tape colour (`tape_*`) must match the real tape: the lab's is pale blue
+   (robot.yaml). A failed carry saves its last frame in `~/stack_cups_logs/tape_misses/`.
 5. **SQUARE** (2.6): turn in place until the base is parallel to the tape's edge. Nav2 stops
    up to ~25 cm off, also sideways, so if the area's center is not about `reach_target` of
    arm extension away, the base sidesteps (turn 90°, drive, turn back) and squares up

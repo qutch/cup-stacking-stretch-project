@@ -77,7 +77,8 @@ class PlaceCup(Task):
         # so the patch was only part of the tape, its center and so every spot moved, and
         # the next run did not see the placed cup in its spot (sim: put the next cup on it)
         tape = TP.locate_tape(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
-                              snap["T_base"], snap["T_cd"], colour=tape_opts)
+                              snap["T_base"], snap["T_cd"], colour=tape_opts,
+                              size=(self.cfg["tape_length"], self.cfg["tape_width"]))
         if "tape" not in tape:
             raise RuntimeError(f"stacking tape is not visible: {tape.get('why')}")
         area = np.asarray(tape["corners"], dtype=np.float32)
