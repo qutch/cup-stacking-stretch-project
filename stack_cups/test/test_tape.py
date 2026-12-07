@@ -183,11 +183,13 @@ def test_size_mismatch_accepts_the_whole_tape_in_either_order():
     assert T.size_mismatch({"length": 0.53, "width": 0.35}, 0.50, 0.39, 0.06) is None
 
 
-@pytest.mark.parametrize("length,width", [(0.84, 0.41), (0.26, 0.03), (0.49, 0.03)])
-def test_size_mismatch_rejects_part_of_the_tape(length, width):
-    # sizes read on the robot from partial views of its 0.50 x 0.39 m tape
-    why = T.size_mismatch({"length": length, "width": width}, 0.50, 0.39, 0.06)
-    assert why is not None and "only part" in why
+@pytest.mark.parametrize("length,width,why", [
+    (0.26, 0.03, "only part"), (0.49, 0.03, "only part"), (0.69, 0.15, "joined"),
+    (0.84, 0.41, "joined"), (0.82, 0.29, "joined")])
+def test_size_mismatch_rejects_part_of_the_tape_or_more_than_it(length, width, why):
+    # sizes read on the robot (Dec 7) with its 0.50 x 0.39 m tape
+    out = T.size_mismatch({"length": length, "width": width}, 0.50, 0.39, 0.06)
+    assert out is not None and why in out
 
 
 def test_size_mismatch_off_when_no_size_is_set():
