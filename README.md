@@ -360,8 +360,9 @@ closes until the fingers stop on the cup and squeezes `gripper_squeeze` past tha
 robot until it passes a run; try 0.1) in one move while `grip.CloseWatch` checks every
 joint_states sample for the same contacts: the effort pressing `gripper_effort_rise` more
 than on air, a stall, or the fingertips meeting; then it cancels the move and holds
-`gripper_squeeze` past where the effort first rose (the fingers stop ~0.02-0.04 past
-that, which crushed a cup when the hold was taken from there).
+`gripper_squeeze` past where it decided, but never more open than where the fingers
+stopped (opening them off the cup dropped it). The robot reports the effort only ~5 times
+a second, so at 0.1/s a touch shows up to ~0.02 late: the step close is the default.
 That takes about 1.5 s instead of 5-10 s. Each close logs one `gripper close at` line
 (where it stopped, why, and how far past the touch); `-p gripper_close_speed:=0.0` (in the
 robot loop script: `--gripper-speed 0`) goes back to the steps; then the lift rises `grasp_check_lift` (8 cm) and the run fails unless the

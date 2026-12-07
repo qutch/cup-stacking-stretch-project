@@ -7,7 +7,7 @@ then -13.5 between +0.094 and +0.07; gripper_effort_rise 8.0, gripper_closed -0.
 
 import pytest
 
-from stack_cups.grip import CloseWatch
+from stack_cups.grip import CloseWatch, hold_position
 
 CLOSED = -0.1
 DT = 1 / 30  # s between joint_states samples
@@ -164,18 +164,20 @@ def test_an_effort_that_presses_less_is_never_contact():
     assert out["contact"] is False and out["why"] == "reached closed"
 
 
-def test_touch_is_where_the_effort_first_rose_not_where_it_was_decided():
-    # Robot, attempt 1 of cup 1: decided at +0.052, but the cup was touched near +0.07; the
-    # hold from +0.052 crushed it. A slow rise: -6 from +0.075, -9 from +0.065, -12 after.
-    samples = []
-    for i, (t, p) in enumerate(closing()):
-        effort = (free_effort(i) if p > 0.075 else -6.0 if p > 0.065
-                  else -9.0 if p > 0.055 else -12.0)
-        samples.append((t, p, effort))
-    i, out = feed(watch(), samples)
-    assert out["contact"] is True
-    assert out["pos"] <= 0.055
-    assert 0.07 <= out["touch"] <= 0.075
+@pytest.mark.parametrize("decided,stopped,hold", [
+    (0.072, 0.059, 0.052),  # robot attempts (0.1/s, Dec 7): held 0.153, 0.079, 0.121
+    (0.059, 0.047, 0.039),  # before, from "where the effort first rose": the fingers
+    (0.081, 0.067, 0.061),  # opened off the cup and it fell or hung loose
+])
+def test_the_hold_squeezes_from_the_decided_touch_and_never_opens_the_fingers(
+        decided, stopped, hold):
+    assert hold_position(decided, stopped, 0.02, CLOSED) == pytest.approx(hold)
+    assert hold_position(decided, stopped, 0.02, CLOSED) <= stopped
+
+
+def test_the_hold_stays_where_the_fingers_stopped_if_they_went_past_the_squeeze():
+    assert hold_position(0.07, 0.03, 0.02, CLOSED) == pytest.approx(0.03)
+    assert hold_position(-0.05, -0.09, 0.08, CLOSED) == pytest.approx(CLOSED)
 
 
 def test_trace_lists_every_sample():

@@ -21,21 +21,28 @@ Contact is, as in the step-by-step close:
     arrive_tol: the real driver ends a gripper goal 0.015 short (acceptable_joint_error).
 A touch less than `min_open` short of `closed` is the fingertips meeting: not a cup.
 
-While moving, the effort shows a touch a few samples late, and the fingers stop ~0.02
-past where it was decided (robot, 0.15/s: decided at +0.052, stopped at +0.030 on a cup
-the steps touched at +0.07). So each result also has "touch": where the effort first
-pushed more than `onset` x effort_rise. Hold from there, not from where it was decided:
-squeezing from +0.052 crushed the cup, its effort fell back to what it reads on air and
-the grasp check let go of it.
+On the robot the effort is a coarse signal while moving: joint_states repeats one effort
+value for ~0.2 s (5 updates/s against 15 of the position), and on air it drifts from about
+-2 to -7 as the fingers close. So a touch shows up to ~0.02 late at 0.1/s, and the start
+of the rise cannot be told from the drift (holding from "where it first rose" opened the
+fingers 3-9 cm off the cup and dropped it, 3 of 3 attempts).
 """
 
 import numpy as np
 
 
+def hold_position(decided, stopped, squeeze, closed):
+    """Where to hold after a touch decided at `decided` (the fingers then stopped at
+    `stopped`, ~0.013 further on the robot): `squeeze` past `decided`, but never more open
+    than `stopped` (the fingers are on the cup there; opening them left it loose), and not
+    past `closed`."""
+    return max(min(decided - squeeze, stopped), closed)
+
+
 class CloseWatch:
     def __init__(self, closed, effort_rise=0.0, max_effort=0.0, min_open=0.0,
                  start_move=0.03, ref_samples=4, stall_s=0.15, stall_m=0.002,
-                 arrive_tol=0.02, onset=0.25):
+                 arrive_tol=0.02):
         self.closed = float(closed)
         self.effort_rise = float(effort_rise)
         self.max_effort = float(max_effort)
@@ -45,7 +52,6 @@ class CloseWatch:
         self.stall_s = float(stall_s)
         self.stall_m = float(stall_m)
         self.arrive_tol = float(arrive_tol)
-        self.onset = float(onset)
         self.samples = []  # (t, position, effort)
         self.start = None  # first position
         self.moving_since = None  # index of the first sample after the fingers moved
@@ -71,18 +77,6 @@ class CloseWatch:
         recent = [e for _, _, e in self.samples[-self.ref_samples:] if e is not None]
         if len(recent) == self.ref_samples:
             self.reference = max(self.reference, float(np.median(recent)))
-
-    def touch_pos(self):
-        """Where the effort first pushed past onset x effort_rise, in the run of such
-        samples that ends at the newest one; the newest position if there is none."""
-        pos = self.samples[-1][1]
-        if self.reference is None or self.effort_rise <= 0.0:
-            return pos
-        for _, p, e in reversed(self.samples):
-            if e is None or self.push(e) <= self.onset * self.effort_rise:
-                break
-            pos = p
-        return pos
 
     def trace(self):
         """Every sample as position/effort, for the log (to tune effort_rise)."""
@@ -143,13 +137,12 @@ class CloseWatch:
     def _touch(self, why, t, pos, effort):
         if pos - self.closed < self.min_open:
             return self._result(False, f"fingertips met ({why})", t, pos, effort)
-        touch = self.touch_pos() if self.samples and self.samples[-1][1] == pos else pos
-        return self._result(True, why, t, pos, effort, touch)
+        return self._result(True, why, t, pos, effort)
 
     @staticmethod
-    def _result(contact, why, t, pos, effort, touch=None):
+    def _result(contact, why, t, pos, effort):
         return {"contact": contact, "why": why, "pos": float(pos), "t": float(t),
-                "effort": effort, "touch": float(pos if touch is None else touch)}
+                "effort": effort}
 
     def rate(self):
         """Samples per second so far (0 with fewer than 2)."""

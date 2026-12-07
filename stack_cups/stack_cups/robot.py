@@ -57,7 +57,7 @@ from rclpy.time import Time
 from std_msgs.msg import Bool, Empty
 
 from stack_cups import motion, params
-from stack_cups.grip import CloseWatch
+from stack_cups.grip import CloseWatch, hold_position
 from stack_cups.perception import quat_to_mat
 
 
@@ -581,8 +581,7 @@ class CupRobot(hm.HelloNode):
         took = self.now() - t0
         self.grip_effort_base = watch.free_effort()
         stopped = self.wait_joint_still(joint) or self.joint_pos(joint)
-        # From where the effort first rose, not where the touch was decided: see grip.py
-        hold = max(out["touch"] - squeeze, closed) if out["contact"] else None
+        hold = hold_position(out["pos"], stopped, squeeze, closed) if out["contact"] else None
         if hold is not None:
             self._move_gripper(joint, hold)
             pos = self.wait_joint_still(joint) or self.joint_pos(joint)
@@ -599,7 +598,6 @@ class CupRobot(hm.HelloNode):
             f"{len(watch.samples)} samples at {watch.rate():.0f}/s, free-close effort "
             f"{fmt(watch.free_effort())}, effort {fmt(out['effort'])} at the stop; "
             f"{'contact' if out['contact'] else 'no contact'}: {out['why']}"
-            + (f", the effort rose from {out['touch']:+.3f}" if out["contact"] else "")
             + f"; stopped at {stopped:+.3f} ({out['pos'] - stopped:+.3f} past it)"
             + (f", holding at {hold:+.3f}, now {pos:+.3f}" if hold is not None else ""))
         self.get_logger().info(f"gripper close trace (position/effort): {watch.trace()}")
