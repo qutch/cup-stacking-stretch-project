@@ -24,7 +24,7 @@ def camera_rotation(tilt=math.radians(30)):
     return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]]) @ look
 
 
-def render(cups, tape=None, color=RED_BGR, notes=()):
+def render(cups, tape=None, color=RED_BGR, notes=(), K=K):
     """cups: list of (x, y, r) solid cylinders 10 cm tall on the table. tape: (x0, x1, y0,
     y1, width), a taped rectangle outline on the table. notes: (x0, x1, y0, y1) filled blue
     squares on the table (other blue things). Returns (img, depth, R, t)."""
@@ -71,6 +71,26 @@ def render(cups, tape=None, color=RED_BGR, notes=()):
 def measure(scene, **kw):
     img, depth, R, t = scene
     return P.measure_cup(img, depth, K, K, (R, t), EYE, full=False, **kw)
+
+
+# the robot's cameras (half resolution): the color camera's focal length is 456 px, the
+# depth camera's 321 px, so one point lands on different pixels in the two images
+K_COLOR = [456.0, 0.0, W / 2, 0.0, 456.0, H / 2, 0.0, 0.0, 1.0]
+K_DEPTH = [321.0, 0.0, W / 2, 0.0, 321.0, H / 2, 0.0, 0.0, 1.0]
+
+
+@pytest.mark.parametrize("y", [0.0, 0.25, -0.25, 0.35, -0.35])
+def test_a_cup_off_the_image_center_is_found_with_different_color_and_depth_cameras(y):
+    # real robot, Dec 7: depth was cut out with the cup's box in the color image, so off
+    # the image center the cut missed the cup ("red pixels but too few depth points"),
+    # the real cup was passed by, and a red thing past the end of the table was driven to
+    cups = [(0.8, y, 0.04)]
+    img = render(cups, K=K_COLOR)[0]
+    _, depth, R, t = render(cups, K=K_DEPTH)
+    m = P.measure_cup(img, depth, K_COLOR, K_DEPTH, (R, t), EYE, full=False)
+    assert "cup" in m, m.get("why")
+    assert m["cup"][0] == pytest.approx(0.8, abs=0.02)
+    assert m["cup"][1] == pytest.approx(y, abs=0.02)
 
 
 def test_picks_the_closest_cup_not_the_biggest_blob():
@@ -201,3 +221,14 @@ def test_a_placed_cup_with_the_tape_out_of_view_is_not_loose():
     area = P.merge_areas(None, None, known)
     assert P.choose_cup([placed, loose], area)[0] is loose
     assert P.choose_cup([placed], area)[0] is None
+
+
+def test_red_things_far_along_the_table_are_not_picked():
+    # real robot, Dec 7: a red thing 1.7 m behind, past the end of the table, was taken
+    # for the cup and driven to; the real cup, nearer, was missed
+    far = {"cup": np.array([-1.69, -0.73, 0.79]), "radius": 0.04}
+    near = {"cup": np.array([-0.60, -0.80, 0.79]), "radius": 0.04}
+    assert P.choose_cup([far, near], max_along=1.2)[0] is near
+    cup, why = P.choose_cup([far], max_out=1.2, max_along=1.2)
+    assert cup is None and "1.2 m along the table" in why
+    assert P.choose_cup([far], max_along=0.0)[0] is far  # 0: no limit

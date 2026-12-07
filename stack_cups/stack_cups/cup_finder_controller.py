@@ -78,6 +78,7 @@ class FindCup(Task):
         self.phase = "START"
         self.t_start = self.t_phase = None  # (ros time, wall time)
         self.target_odom = None  # xy (odom) of the cup being picked, once measured
+        self.lock_next = False  # measure(): lock onto the cup the next measurement picks
         # xy (odom) where stack_pyramid's survey saw a loose cup: GOTO drives there first
         self.cup_hint = None
         self.track_radius_now = None  # replaces track_radius while locking onto cup_hint
@@ -142,6 +143,7 @@ class FindCup(Task):
             "tape_size": (c["tape_length"], c["tape_width"], c["tape_size_tol"]),
             "track_radius": self.track_radius_now or c["track_radius"],
             "max_out": c["cup_max_out"],
+            "max_along": c["pick_max_along"],
             "split": {"min_rise": c["split_min_rise"]},
         }
         grasp = self.lookup(BASE_FRAME, GRASP_FRAME)
@@ -150,8 +152,13 @@ class FindCup(Task):
             opts["known_tape"] = M.poly_to_base(known["corners"], pose).astype(np.float32)
         if grasp is not None:  # the retracted gripper's lowest point, for P.under_gripper
             opts["gripper_bottom"] = float(grasp[1][2]) - P.GRIPPER_BELOW
-        return P.measure_cup(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
-                             snap["T_base"], snap["T_cd"], full, target=target, opts=opts)
+        m = P.measure_cup(snap["img"], snap["depth"], snap["K_color"], snap["K_depth"],
+                          snap["T_base"], snap["T_cd"], full, target=target, opts=opts)
+        if self.lock_next and "cup" in m and pose is not None:
+            # measure_fresh's first sample (after its settle wait): track this cup from now
+            self.target_odom = M.base_to_odom(m["cup"][:2], pose)
+            self.lock_next = False
+        return m
 
     def clear_the_view(self):
         """Arm in and wrist straight before READY looks for the cup. A wrist left drooped
@@ -173,19 +180,21 @@ class FindCup(Task):
         """The cup measured while stopped (median of `samples`), with the median radius,
         and with `full` also the median table top and the nearest table edge."""
         c = self.cfg
-        locked = False
-        if self.target_odom is None:
-            # No cup chosen yet: lock onto the one a first look picks (the closest), so every
-            # sample is of that cup. Otherwise each sample picks the closest itself, and with
-            # two cups about as close the median mixed them (real robot: "spread 447 mm", so
-            # READY searched and went to the other cup).
-            first, pose = self.measure(False), self.odom_pose()
-            if "cup" in first and pose is not None:
-                self.target_odom = M.base_to_odom(first["cup"][:2], pose)
-                locked = True
-        m = self.camera.measure_fresh(lambda: self.measure(full), samples or c["samples"],
-                                      c["settle_s"], c["sample_dt"], c["max_spread"],
-                                      key="cup", on_sample=self.show)
+        # No cup chosen yet: lock onto the one the first sample picks (the closest), so every
+        # sample is of that cup. Otherwise each sample picks the closest itself, and with
+        # two cups about as close the median mixed them (real robot: "spread 447 mm", so
+        # READY searched and went to the other cup). The first sample, not a look before
+        # measure_fresh's settle wait: right after a head turn that look put the cup 8-14 cm
+        # off, every settled sample was then "lost the target cup", and cup 3 was never
+        # picked (real robot, Dec 7).
+        locked = self.target_odom is None
+        self.lock_next = locked
+        try:
+            m = self.camera.measure_fresh(lambda: self.measure(full), samples or c["samples"],
+                                          c["settle_s"], c["sample_dt"], c["max_spread"],
+                                          key="cup", on_sample=self.show)
+        finally:
+            self.lock_next = False
         if m is None:
             if locked:
                 self.target_odom = None
@@ -518,7 +527,8 @@ class FindCup(Task):
             found = self.look(pan, tilt)
             if found is not None:
                 self.log(f"[SEARCH] cup seen with the head at pan={pan:+.2f} tilt={tilt:+.2f}"
-                         f": at base ({found['cup'][0]:+.3f}, {found['cup'][1]:+.3f})")
+                         f": at base ({found['cup'][0]:+.3f}, {found['cup'][1]:+.3f}, "
+                         f"{found['cup'][2]:.3f})")
                 break
         if found is None and n > 0:
             self.move({"joint_head_pan": pan0, "joint_head_tilt": tilt0})

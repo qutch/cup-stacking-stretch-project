@@ -112,6 +112,9 @@ FIND_CUP = {
     # m out from the base on the arm side (base_link -y): farther cups are out of the
     # arm's reach (across the table, on another table) and not picked
     "cup_max_out": 1.2,
+    # m ahead or behind the base (base_link x): farther red things are not driven to;
+    # 0 = no limit
+    "pick_max_along": 0.0,
     "tape_hue_min": 95,  # tape colour (HSV); the sim's tape is blue
     "tape_hue_max": 130,
     "tape_sat_min": 120,

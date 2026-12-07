@@ -114,9 +114,33 @@ def locate_cup(depth, K_depth, R, t, mask, K_color, R_cd, t_cd, bbox, pad=15):
     return cup_from_points(to_base(pts, R, t), t)
 
 
+def color_box_in_depth(region, K_color, K_depth, R_cd, t_cd, near=MIN_DEPTH, far=MAX_DEPTH):
+    """The depth-image box (x, y, w, h) holding every depth pixel that can land in the
+    color-image box `region` (x, y, w, h), for points from `near` to `far` m away.
+
+    The two cameras differ in focal length (robot: 456 px color, 321 px depth at half
+    resolution) and sit 1.5 cm apart, so a color box is not the same box in depth: away
+    from the image center, cutting depth with the color box missed the cup (real robot,
+    Dec 7: "red pixels but too few depth points", a real cup passed by)."""
+    x, y, w, h = region
+    Kc = np.asarray(K_color, dtype=float).reshape(3, 3)
+    R_cd, t_cd = np.asarray(R_cd, dtype=float), np.asarray(t_cd, dtype=float)
+    uv = np.array([[x, y], [x + w, y], [x, y + h], [x + w, y + h]], dtype=float)
+    rays = np.column_stack([(uv[:, 0] - Kc[0, 2]) / Kc[0, 0], (uv[:, 1] - Kc[1, 2]) / Kc[1, 1],
+                            np.ones(4)])
+    color_pts = np.vstack([rays * near, rays * far])
+    depth_pts = (color_pts - t_cd) @ R_cd  # color optical -> depth optical
+    d = project(depth_pts, K_depth)
+    (x0, y0), (x1, y1) = np.floor(d.min(axis=0)), np.ceil(d.max(axis=0))
+    return int(x0), int(y0), int(x1 - x0) + 1, int(y1 - y0) + 1
+
+
 def points_on_mask(depth, K_depth, mask, K_color, R_cd, t_cd, step=1, region=None):
     """Depth points (depth optical frame) that land on nonzero pixels of `mask` (a color
-    image mask) once moved into the color camera's frame, and their color pixels (u, v)."""
+    image mask) once moved into the color camera's frame, and their color pixels (u, v).
+    region: a box (x, y, w, h) in the color image to limit the search to."""
+    if region is not None:
+        region = color_box_in_depth(region, K_color, K_depth, R_cd, t_cd)
     pts = backproject(depth, K_depth, step=step, region=region)
     if len(pts) == 0:
         return pts, np.zeros((0, 2), int)
@@ -547,23 +571,30 @@ def _base_to_color(pts_base, R, t, T_cd):
     return to_base(depth_opt, *T_cd)
 
 
-def choose_cup(cups, area=None, target=None, track_radius=0.08, max_out=None):
+def choose_cup(cups, area=None, target=None, track_radius=0.08, max_out=None,
+               max_along=None):
     """The cup to pick: not inside the tape `area`, nor more than `max_out` out from the
     base on the arm side (base_link -y: the base drives along x, so the arm cannot reach
     it; real robot: with the cup set out for it not in view, it went for one 1.9 m out,
-    across the table, and failed measuring it); the one nearest `target` (xy in
-    base_link, its last position) if given, else the one closest to the robot.
-    Returns (cup or None, why)."""
+    across the table, and failed measuring it), nor more than `max_along` ahead or behind
+    along the table (base_link x; real robot, Dec 7: a red thing 1.7 m behind, past the
+    end of the table, was driven to); the one nearest `target` (xy in base_link, its last
+    position) if given, else the one closest to the robot. Returns (cup or None, why)."""
     loose = [c for c in cups if not in_area(c["cup"][:2], area)]
     placed = len(cups) - len(loose)
-    far = 0
+    far, limits = 0, []
     if max_out is not None:
-        near = [c for c in loose if -c["cup"][1] <= max_out]
+        limits.append(f"{max_out:.1f} m out")
+    if max_along:
+        limits.append(f"{max_along:.1f} m along the table")
+    if limits:
+        near = [c for c in loose if (max_out is None or -c["cup"][1] <= max_out)
+                and (not max_along or abs(c["cup"][0]) <= max_along)]
         far, loose = len(loose) - len(near), near
     note = f" ({placed} inside the tape)" if placed else ""
     if not loose and far:
         return None, (f"no loose cup within reach: {far} red cups are more than "
-                      f"{max_out:.1f} m out{note}")
+                      f"{' or '.join(limits)}{note}")
     if not loose:
         return None, (f"no loose cup: all {len(cups)} red cups are inside the tape" if cups
                       else "no red cup found")
@@ -610,7 +641,7 @@ def measure_cup(img, depth, K_color, K_depth, T_base, T_cd, full=True, target=No
                            o.get("tape_size")),
             o.get("known_tape"))
     chosen, why = choose_cup(cups, area, target, o.get("track_radius", 0.08),
-                             o.get("max_out"))
+                             o.get("max_out"), o.get("max_along"))
     out["tape_area"] = area
     if chosen is None:
         out["why"] = why
