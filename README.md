@@ -199,6 +199,22 @@ with the tape out of view, and `carry_to_stack` drives toward it and looks there
 ignoring blue more than 0.3 m from it. `sim/run_stack_loop.sh` and
 `robot/run_stack_loop_robot.sh` run it with their checks and a log per run.
 
+Two settings make the run faster:
+- **`pyramid_survey`** (on): before the first cup, SURVEY looks for every loose cup at once
+  from where the robot starts. It uses the default head pose, then SEARCH's poses until
+  it has seen enough cups for the run, and remembers each cup's spot in odom
+  (`stack_cups/survey.py`). Each `find_cup` then GOTO drives straight to the remembered cup
+  nearest the robot and locks onto the loose cup within `cup_hint_radius` of that spot. It
+  no longer looks and searches again from the tape. A spot with no cup there falls back to
+  the usual look and SEARCH.
+- **`pyramid_square_once`** (on): `find_cup`'s SQUARE runs for the run's first cup only.
+  After that the base is already square to the tape's edge from `carry_to_stack`. At the
+  tape, where the table ends, the edge fit swung between -5.6 and +6.8 deg, and SQUARE
+  failed cup 2 in every run of the sim's far scene.
+
+In the sim's stack scene, finding the three cups took 146 s with both settings off, 126 s
+with `pyramid_square_once` alone, and 111 s with both, including a 9 s survey.
+
 ```bash
 export MUJOCO_GL=osmesa      # in a VM: without it the sim's depth is broken
 ros2 launch stack_cups sim.launch.py cups:=stack use_mujoco_viewer:=false

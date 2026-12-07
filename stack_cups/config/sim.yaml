@@ -88,6 +88,10 @@
     search_drive_step: 0.4
     search_drive_max: 1.2
     search_samples: 3
+    survey_samples: 2
+    survey_merge: 0.07
+    survey_min_seen: 2
+    cup_hint_radius: 0.20
     ready_above_cup: 0.05     # higher hides the cup from the head camera
     v_max: 0.3
     v_min: 0.06               # sim: worked before the wheel gear fix; lower is untested
@@ -159,3 +163,5 @@
     # ---------------------------------------------------------------- stack_pyramid
     pyramid_cups: 3
     pyramid_first_cup: 1
+    pyramid_survey: true
+    pyramid_square_once: true

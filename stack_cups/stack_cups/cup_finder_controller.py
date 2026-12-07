@@ -19,7 +19,10 @@ Phases (each logged as it starts, with its duration when it ends):
                  the base is parallel to it (Nav2 stops within 0.25 rad of the goal)
   3. READY     - measure the closest loose cup (SEARCH first if none is in view: turn
                  the head, then drive along the table), raise the lift above it,
-                 straighten the wrist, open the gripper, read the grasp offsets from TF
+                 straighten the wrist, open the gripper, read the grasp offsets from TF.
+                 With a cup_hint (stack_pyramid's SURVEY saw a cup there): GOTO first,
+                 driving straight to bring that spot beside the arm and locking onto the
+                 cup there; no cup there: the usual look and SEARCH
   4. ALIGN     - measure (stopped, fresh frames), drive exactly the measured offset by
                  odometry, repeat at most `max_drives` times; with use_wrist_yaw, drive
                  only until the wrist yaw can cover the rest, then turn the wrist and
@@ -52,6 +55,7 @@ import rclpy
 from stack_cups import motion as M
 from stack_cups import params
 from stack_cups import perception as P
+from stack_cups import survey as SV
 from stack_cups.align import align_arm, odom_note
 from stack_cups.head_camera import HeadCamera
 from stack_cups.robot import CupRobot, JointBlocked, StopRequested, exit_process
@@ -74,6 +78,9 @@ class FindCup(Task):
         self.phase = "START"
         self.t_start = self.t_phase = None  # (ros time, wall time)
         self.target_odom = None  # xy (odom) of the cup being picked, once measured
+        # xy (odom) where stack_pyramid's survey saw a loose cup: GOTO drives there first
+        self.cup_hint = None
+        self.track_radius_now = None  # replaces track_radius while locking onto cup_hint
 
     def setup(self, camera=None, **overrides):
         """Read the parameters (`overrides` replace some, as stack_pyramid does) and
@@ -133,7 +140,7 @@ class FindCup(Task):
             "tape": {"hue_min": c["tape_hue_min"], "hue_max": c["tape_hue_max"],
                      "sat_min": c["tape_sat_min"], "val_min": c["tape_val_min"]},
             "tape_size": (c["tape_length"], c["tape_width"], c["tape_size_tol"]),
-            "track_radius": c["track_radius"],
+            "track_radius": self.track_radius_now or c["track_radius"],
             "max_out": c["cup_max_out"],
             "split": {"min_rise": c["split_min_rise"]},
         }
@@ -381,23 +388,129 @@ class FindCup(Task):
         self.move({"joint_head_pan": pan, "joint_head_tilt": tilt})
         return self.measure_fresh(self.cfg["search_samples"])
 
+    def search_poses(self):
+        """SEARCH's head poses after the default one: pan steps both ways, then the same
+        and the default pan with the head tilted up. [] with search_pan_steps 0."""
+        c = self.cfg
+        pan0, tilt0 = c["head_pan"], c["head_tilt"]
+        step, n = c["search_pan_step"], int(c["search_pan_steps"])
+        pans = [pan0 + sgn * k * step for k in range(1, n + 1) for sgn in (1, -1)]
+        if n <= 0:
+            return []
+        return [(p, tilt0) for p in pans] + [(p, tilt0 + c["search_tilt_up"])
+                                             for p in [pan0] + pans]
+
+    def survey(self, needed=None):
+        """SURVEY (stack_pyramid, before the first cup): from where the robot stands, look
+        with the default head pose and SEARCH's, survey_samples frames each, and return the
+        odom xy of every loose cup seen (SV.merge_sightings: seen survey_min_seen times),
+        nearest first. Cups inside the tape (seen in any frame) and more than cup_max_out
+        out on the arm side are left out, as find_cup leaves them. Stops looking once
+        `needed` loose cups are seen (sim: all three from the first head pose, so 1 pose
+        instead of 10, ~3 s instead of 25 s)."""
+        c = self.cfg
+        self.wait_for_data()
+        self.enter_navigation_mode()
+        self.set_phase("SURVEY", "looking for every loose cup at once")
+        self.clear_the_view()
+        pan0, tilt0 = c["head_pan"], c["head_tilt"]
+        sightings, tapes = [], []
+
+        def loose_cups():
+            cups = SV.merge_sightings(sightings, c["survey_merge"], c["survey_min_seen"])
+            return cups, [(xy, n) for xy, n in cups if not any(P.in_area(xy, t) for t in tapes)]
+
+        for pan, tilt in [(pan0, tilt0)] + self.search_poses():
+            self.move({"joint_head_pan": pan, "joint_head_tilt": tilt})
+            if not self.camera.wait_new_depth(1):
+                raise RuntimeError("no depth images arriving")
+            self.sleep(c["settle_s"])  # no frame from while the head was turning
+            seen = 0
+            for k in range(max(1, int(c["survey_samples"]))):
+                if k:
+                    self.sleep(c["sample_dt"])
+                m, pose = self.measure(full=False), self.odom_pose()
+                if pose is None or not m.get("cups"):
+                    continue
+                if m.get("tape_area") is not None:
+                    tapes.append(np.array([M.base_to_odom(p, pose) for p in m["tape_area"]],
+                                          dtype=np.float32))
+                for cup in m["cups"]:
+                    if -cup["cup"][1] <= c["cup_max_out"]:
+                        sightings.append(M.base_to_odom(cup["cup"][:2], pose))
+                        seen += 1
+            self.log(f"[SURVEY] head at pan={pan:+.2f} tilt={tilt:+.2f}: {seen} cup sightings")
+            if needed is not None and len(loose_cups()[1]) >= needed:
+                self.log(f"[SURVEY] {needed} loose cups seen: no more head poses needed")
+                break
+        cups, loose = loose_cups()
+        pose = self.odom_pose()
+        here = np.asarray(pose[:2]) if pose is not None else np.zeros(2)
+        loose.sort(key=lambda c_: float(np.linalg.norm(c_[0] - here)))
+        self.move({"joint_head_pan": pan0, "joint_head_tilt": tilt0})
+        self.set_phase("DONE", f"{len(loose)} loose cups seen"
+                       + (f" ({len(cups) - len(loose)} more inside the tape)"
+                          if len(cups) > len(loose) else "") + ": "
+                       + (", ".join(f"odom ({xy[0]:+.3f}, {xy[1]:+.3f}) x{n}" for xy, n in loose)
+                          or "none"))
+        return [xy for xy, _ in loose]
+
+    def go_to_hint(self):
+        """GOTO: drive along the table to bring cup_hint (odom xy: where the survey saw a
+        loose cup) beside the arm, then lock onto the loose cup nearest it within
+        cup_hint_radius. Returns that measurement, or None (no such cup there now: READY
+        then looks and searches as usual)."""
+        c = self.cfg
+        hint, self.cup_hint = np.asarray(self.cup_hint, dtype=float), None  # used once
+        pose = self.odom_pose()
+        offs = self.arm_offsets(BASE_FRAME, GRASP_FRAME)
+        if pose is None:
+            return None
+        dx = float(M.odom_to_base(hint, pose)[0] - (offs["x"] if offs else 0.0))
+        self.set_phase("GOTO", f"the survey saw a cup at odom ({hint[0]:+.3f}, "
+                               f"{hint[1]:+.3f}): driving {dx * 100:+.1f} cm to bring it "
+                               f"beside the arm")
+        self.move({"joint_head_pan": c["head_pan"], "joint_head_tilt": c["head_tilt"]})
+        if abs(dx) > c["align_tol"]:
+            moved = self.drive_by(dx, v_max=c["v_max"], v_min=c["v_min"], decel=c["decel"],
+                                  tol=c["drive_tol"])
+            self.log(f"[GOTO] drove {moved * 100:+.1f} cm")
+        self.target_odom, self.track_radius_now = hint, c["cup_hint_radius"]
+        try:
+            m = self.measure_fresh()
+        finally:
+            self.track_radius_now = None
+        if m is None:
+            self.target_odom = None
+            self.log(f"[GOTO] no loose cup within {c['cup_hint_radius'] * 100:.0f} cm of where "
+                     f"the survey saw one ({self.camera.last_miss}): looking around as usual")
+            return None
+        moved_by = float(np.linalg.norm(np.asarray(m["odom_point"][:2]) - hint)) \
+            if "odom_point" in m else 0.0
+        self.log(f"[GOTO] locked onto the cup {moved_by * 100:.1f} cm from where the survey "
+                 f"saw it")
+        return m
+
     def find_target(self):
         """Roadmap 1.2: measure the cup; if none is in view, search for one. First turn
         the head (pan steps both ways, then the same farther out with the head tilted
         up), then drive along the heading in steps of search_drive_step, up to
         search_drive_max each way, looking with the default head pose at each stop. A cup
         found off to the side is driven beside the arm before measuring it again with
-        the default head pose. Returns that measurement; raises if no cup is found."""
+        the default head pose. Returns that measurement; raises if no cup is found.
+        With a cup_hint, GOTO first (go_to_hint)."""
         c = self.cfg
+        if self.cup_hint is not None:
+            m = self.go_to_hint()
+            if m is not None:
+                return m
         m = self.measure_fresh()
         if m is not None:
             return m
         first_miss = self.camera.last_miss
         pan0, tilt0 = c["head_pan"], c["head_tilt"]
-        step, n = c["search_pan_step"], int(c["search_pan_steps"])
-        pans = [pan0 + sgn * k * step for k in range(1, n + 1) for sgn in (1, -1)]
-        poses = [(p, tilt0) for p in pans] + [(p, tilt0 + c["search_tilt_up"])
-                                              for p in [pan0] + pans]
+        n = int(c["search_pan_steps"])
+        poses = self.search_poses()
         if n > 0 or c["search_drive_max"] > 0:
             self.set_phase("SEARCH", f"no cup in view ({first_miss}): turning the head")
         found = None

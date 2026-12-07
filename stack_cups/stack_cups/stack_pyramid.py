@@ -11,6 +11,12 @@ Each step runs as it does on its own (same phases, same checks, same safe stops)
 STEP_SETTINGS replacing what the parameter file says. The run stops at the first step that
 does not end DONE and says which cup to carry on from.
 
+With pyramid_survey, the run first looks for every loose cup at once (FindCup.survey: the
+default and SEARCH head poses, from where the robot starts) and remembers where they are
+(odom). Each find_cup then drives straight to the remembered cup nearest the robot and
+locks onto it (FindCup GOTO) instead of looking and searching again from the tape; a
+remembered spot with no cup there falls back to the usual look and search.
+
     ros2 run stack_cups stack_pyramid --ros-args --params-file <config/robot.yaml>
     ros2 run stack_cups stack_pyramid --ros-args --params-file <file> -p pyramid_first_cup:=2
 robot/run_stack_loop_robot.sh and sim/run_stack_loop.sh run it with their checks and logs.
@@ -21,6 +27,7 @@ robot's runstop button. Exit code 0 only if every cup was placed.
 import time
 
 from stack_cups import params
+from stack_cups import survey as SV
 
 # What the pyramid needs from each step, whatever the parameter file says (the values the
 # loop scripts used to pass to each step's own process): pick the cup up and exit after
@@ -36,12 +43,20 @@ class Pyramid:
     """Runs `steps` (Task classes, in order) once per cup on `robot` (started), sharing
     `camera`."""
 
-    def __init__(self, robot, steps, camera):
+    def __init__(self, robot, steps, camera, survey=False, square_once=False):
         self.robot = robot
         self.steps = steps
         self.camera = camera
+        self.use_survey = survey
+        # find_cup's SQUARE for the run's first cup only: every later find_cup starts
+        # where place_cup left the base, square to the tape's edge from carry_to_stack.
+        # There, at the table's end, the table edge fit swung between -5.6 and +6.8 deg
+        # and SQUARE failed cup 2 (sim, far scene), after 20-43 s of turning.
+        self.square_once = square_once
+        self.first_cup = 1
         self.current = None  # the step running, or the last one run (see stop_after_ctrl_c)
         self.failed = None  # (cup, step name, phase) of the step that did not end DONE
+        self.remembered = []  # odom xy of the loose cups the survey saw, not picked yet
 
     def log(self, text, error=False):
         # Two calls, not (error if ... else info)(text): rclpy's logger raises "Logger
@@ -58,6 +73,9 @@ class Pyramid:
             raise ValueError(f"pyramid_first_cup {first_cup} must be between 1 and "
                              f"pyramid_cups {cups}")
         t_all = (self.robot.now(), time.time())
+        self.first_cup = first_cup
+        if self.use_survey and not self.survey(first_cup, cups):
+            return False
         for cup in range(first_cup, cups + 1):
             t_cup = (self.robot.now(), time.time())
             for step_class in self.steps:
@@ -67,20 +85,68 @@ class Pyramid:
         self.log(f"[PYRAMID] PASS: cups {first_cup}-{cups} placed in {self.took(t_all)}")
         return True
 
+    def survey(self, first_cup, cups):
+        """Look for every loose cup once (the find_cup step's survey) and remember them.
+        False only when stopped; a survey that fails otherwise leaves nothing remembered,
+        and each find_cup looks and searches as before."""
+        find = next((s for s in self.steps if s.name == "find_cup"), None)
+        if find is None or not hasattr(find, "survey"):
+            return True
+        self.log(f"[PYRAMID] survey: looking for every loose cup before cup {first_cup}")
+        t0 = (self.robot.now(), time.time())
+        step = find(self.robot)
+        self.current = step
+        need = cups - first_cup + 1
+        try:
+            step.setup(self.camera, **STEP_SETTINGS.get("find_cup", {}))
+            self.remembered = list(step.survey(need))
+        except Exception as e:  # noqa: BLE001 - only a stop ends the run here
+            self.remembered = []
+            if type(e).__name__ == "StopRequested":
+                step.safe_stop()
+                step.phase = "STOPPED"
+                self.failed = (first_cup, "survey", "STOPPED")
+                self.log(f"[PYRAMID] STOPPED during the survey: {e}", error=True)
+                return False
+            self.log(f"[PYRAMID] the survey failed ({e}): finding each cup as before",
+                     error=True)
+            return True
+        self.log(f"[PYRAMID] survey done in {self.took(t0)}: {len(self.remembered)} loose cups "
+                 f"remembered for {need} to place"
+                 + ("" if len(self.remembered) >= need else
+                    "; the rest are looked for as before"))
+        return True
+
     def run_step(self, step_class, cup, cups):
         name = step_class.name
         self.log(f"[PYRAMID] cup {cup} of {cups}: {name}")
         t0 = (self.robot.now(), time.time())
         step = step_class(self.robot)
         self.current = step
+        hint = None
+        settings = dict(STEP_SETTINGS.get(name, {}))
+        if name == "find_cup" and self.square_once and cup > self.first_cup:
+            settings["square_up"] = False
+            self.log(f"[PYRAMID] cup {cup}: no SQUARE, the base is square to the tape's edge "
+                     f"from carry_to_stack")
         try:
-            step.setup(self.camera, **STEP_SETTINGS.get(name, {}))
+            step.setup(self.camera, **settings)
         except Exception as e:  # noqa: BLE001 - a bad parameter: stop like a failed step
             step.phase = "FAILED"
             step.safe_stop()
             self.log(f"[PYRAMID] {name} could not start: {e}", error=True)
         else:
+            if name == "find_cup" and self.remembered:
+                pose = self.robot.odom_pose()
+                hint = SV.next_cup(self.remembered, pose[:2] if pose is not None else (0, 0))
+                step.cup_hint = hint
+                self.log(f"[PYRAMID] cup {cup}: going to the remembered cup at odom "
+                         f"({hint[0]:+.3f}, {hint[1]:+.3f}) ({len(self.remembered)} left)")
             step.run()
+        if name == "find_cup" and step.phase == "DONE" and self.remembered:
+            # the cup now in the gripper is no longer on the table
+            picked = getattr(step, "target_odom", None)
+            self.remembered = SV.forget(self.remembered, picked if picked is not None else hint)
         if step.phase != "DONE":
             self.failed = (cup, name, step.phase)
             self.log(f"[PYRAMID] {step.phase} at cup {cup} of {cups}, {name}, after "
@@ -120,7 +186,11 @@ def main():
         robot.start("stack_pyramid")
         cups = int(robot.param("pyramid_cups", params.PYRAMID["pyramid_cups"]))
         first = int(robot.param("pyramid_first_cup", params.PYRAMID["pyramid_first_cup"]))
-        pyramid = Pyramid(robot, (FindCup, CarryToStack, PlaceCup), HeadCamera(robot))
+        survey = bool(robot.param("pyramid_survey", params.PYRAMID["pyramid_survey"]))
+        square_once = bool(robot.param("pyramid_square_once",
+                                       params.PYRAMID["pyramid_square_once"]))
+        pyramid = Pyramid(robot, (FindCup, CarryToStack, PlaceCup), HeadCamera(robot),
+                          survey=survey, square_once=square_once)
         done = pyramid.run(cups, first)
     except KeyboardInterrupt:
         if hasattr(robot, "cmd_vel_pub"):

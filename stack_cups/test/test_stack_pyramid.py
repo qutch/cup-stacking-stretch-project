@@ -157,3 +157,97 @@ def test_ctrl_c_before_any_step_stops_the_robot():
     robot = FakeRobot()
     Pyramid(robot, STEPS, camera=None).stop_after_ctrl_c()
     assert robot.stops == 1
+
+
+
+class SurveyRobot(FakeRobot):
+    def __init__(self, cups, survey_error=None):
+        super().__init__()
+        self.table = [list(c) for c in cups]  # where the survey sees cups
+        self.survey_error = survey_error
+        self.pose = (0.0, 0.0, 0.0)
+        self.hints = []
+
+    def odom_pose(self):
+        return self.pose
+
+
+def survey_steps():
+    find, carry, place = (make_step(n) for n in ("find_cup", "carry_to_stack", "place_cup"))
+
+    class Find(find):
+        def survey(self, needed=None):
+            if self.robot.survey_error is not None:
+                raise self.robot.survey_error
+            return [tuple(c) for c in self.robot.table]
+
+        def run(self):
+            hint = getattr(self, "cup_hint", None)
+            self.robot.hints.append(hint)
+            if hint is not None:
+                self.target_odom = (hint[0] + 0.02, hint[1])  # measured a little off
+            super().run()
+
+    class Place(place):
+        def run(self):
+            super().run()
+            self.robot.pose = (1.1, 0.0, 0.0)  # parked at the tape after each placement
+    return (Find, carry, Place)
+
+
+def test_survey_sends_each_find_cup_to_the_nearest_remembered_cup():
+    robot = SurveyRobot([(0.2, -0.7), (-1.3, -0.75), (-0.4, -0.7)])
+    pyramid = Pyramid(robot, survey_steps(), camera="cam", survey=True)
+    assert pyramid.run(3)
+    # from the start (0, 0): the cup at 0.2; then from the tape (1.1): -0.4, then -1.3
+    assert robot.hints == [pytest.approx((0.2, -0.7)), pytest.approx((-0.4, -0.7)),
+                           pytest.approx((-1.3, -0.75))]
+    assert pyramid.remembered == []
+    assert any("3 loose cups remembered for 3 to place" in line for line in robot.lines)
+
+
+def test_fewer_cups_seen_than_needed_leaves_the_rest_to_the_usual_search():
+    robot = SurveyRobot([(0.2, -0.7)])
+    assert Pyramid(robot, survey_steps(), camera="cam", survey=True).run(3)
+    assert robot.hints == [pytest.approx((0.2, -0.7)), None, None]
+
+
+def test_a_failed_survey_does_not_stop_the_run():
+    robot = SurveyRobot([(0.2, -0.7)], survey_error=RuntimeError("no depth images arriving"))
+    assert Pyramid(robot, survey_steps(), camera="cam", survey=True).run(3)
+    assert robot.hints == [None, None, None]
+    assert any("the survey failed" in line for line in robot.lines)
+
+
+def test_a_stop_during_the_survey_ends_the_run():
+    class StopRequested(RuntimeError):
+        pass
+
+    robot = SurveyRobot([(0.2, -0.7)], survey_error=StopRequested("stop requested"))
+    pyramid = Pyramid(robot, survey_steps(), camera="cam", survey=True)
+    assert not pyramid.run(3)
+    assert pyramid.failed == (1, "survey", "STOPPED") and robot.ran == []
+
+
+def test_no_survey_no_hints():
+    robot = SurveyRobot([(0.2, -0.7)])
+    assert Pyramid(robot, survey_steps(), camera="cam").run(3)
+    assert robot.hints == [None, None, None]
+
+
+
+def test_square_once_skips_find_cups_square_after_the_first_cup():
+    robot = SurveyRobot([])
+    assert Pyramid(robot, survey_steps(), camera="cam", square_once=True).run(3)
+    finds = [r for r in robot.ran if r[1] == "find_cup"]
+    assert "square_up" not in finds[0][3]
+    assert [f[3].get("square_up") for f in finds[1:]] == [False, False]
+    # carrying on from cup 2: that run's first find_cup squares up (the base may be anywhere)
+    robot = SurveyRobot([])
+    assert Pyramid(robot, survey_steps(), camera="cam", square_once=True).run(3, first_cup=2)
+    finds = [r for r in robot.ran if r[1] == "find_cup"]
+    assert "square_up" not in finds[0][3] and finds[1][3]["square_up"] is False
+    # off: every find_cup squares up
+    robot = SurveyRobot([])
+    assert Pyramid(robot, survey_steps(), camera="cam").run(3)
+    assert all("square_up" not in r[3] for r in robot.ran if r[1] == "find_cup")

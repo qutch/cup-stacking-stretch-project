@@ -169,6 +169,16 @@ FIND_CUP = {
     "search_drive_step": 0.4,
     "search_drive_max": 1.2,
     "search_samples": 3,  # samples per look (fewer than `samples`: only to see a cup)
+    # --- SURVEY (stack_pyramid with pyramid_survey): every loose cup at once, before the
+    # first cup, with the default and SEARCH head poses. Frames per head pose; sightings
+    # within survey_merge of each other are one cup (two cups stand a rim diameter, ~9.5
+    # cm, apart); a cup must be seen survey_min_seen times to be remembered.
+    "survey_samples": 2,
+    "survey_merge": 0.07,
+    "survey_min_seen": 2,
+    # m: GOTO locks onto the loose cup nearest the remembered spot within this (the
+    # survey sees far cups less exactly, and the base drives up to ~1.5 m since)
+    "cup_hint_radius": 0.20,
     # m, grasp point height above the cup's center while driving (arm retracted, so not
     # over the table). Keep it low: at 0.25 m the raised gripper sat between the head
     # camera and a cup on a 74 cm table, so ALIGN lost the cup after the first drive.
@@ -299,6 +309,13 @@ PYRAMID = {
     # cup to start at, e.g. 2 to carry on after cup 2 failed (the cups before it must
     # already be on the tape; place_cup finds the next free spot itself)
     "pyramid_first_cup": 1,
+    # Look for every loose cup once, before the first, and go straight to each (the
+    # survey, FindCup.survey); false: each find_cup looks and searches from where it is
+    "pyramid_survey": True,
+    # find_cup squares up to the table edge for the run's first cup only: after that the
+    # base is square to the tape's edge from carry_to_stack, and at the tape (the table's
+    # end) the edge fit swung from -5.6 to +6.8 deg and SQUARE failed (sim)
+    "pyramid_square_once": True,
 }
 
 ALL = {**ROBOT, **CUP, **FIND_CUP, **CARRY, **PLACE_CUP, **PYRAMID}
