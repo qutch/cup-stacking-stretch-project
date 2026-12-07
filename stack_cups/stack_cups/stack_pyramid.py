@@ -44,8 +44,13 @@ class Pyramid:
         self.failed = None  # (cup, step name, phase) of the step that did not end DONE
 
     def log(self, text, error=False):
-        logger = self.robot.get_logger()
-        (logger.error if error else logger.info)(text)
+        # Two calls, not (error if ... else info)(text): rclpy's logger raises "Logger
+        # severity cannot be changed between calls" when one line logs at two severities
+        # (the robot's first failed step then ended with that instead of its reason)
+        if error:
+            self.robot.get_logger().error(text)
+        else:
+            self.robot.get_logger().info(text)
 
     def run(self, cups, first_cup=1):
         """Place cups first_cup..cups. True if every step ended DONE."""

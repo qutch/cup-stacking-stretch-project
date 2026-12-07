@@ -1,5 +1,7 @@
 """stack_pyramid's loop: steps in order on one robot, stop at the first failure (no ROS)."""
 
+import inspect
+
 import pytest
 
 from stack_cups.stack_pyramid import Pyramid, STEP_SETTINGS
@@ -7,13 +9,26 @@ from stack_cups.task import Task
 
 
 class FakeLogger:
+    """Like rclpy's logger: one line of code must always log at the same severity, or it
+    raises ValueError("Logger severity cannot be changed between calls.")."""
+
+    sites = {}  # (file, line) of the caller -> severity, for every logger like rclpy's
+
     def __init__(self, lines):
         self.lines = lines
 
+    def _check(self, severity):
+        caller = inspect.stack()[2]
+        site = (caller.filename, caller.lineno)
+        if self.sites.setdefault(site, severity) != severity:
+            raise ValueError("Logger severity cannot be changed between calls.")
+
     def info(self, text):
+        self._check("info")
         self.lines.append(text)
 
     def error(self, text):
+        self._check("error")
         self.lines.append("ERROR " + text)
 
 
