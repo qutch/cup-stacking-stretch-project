@@ -1,7 +1,6 @@
 """Flip and place one already-grasped cup in the next open 3-2-1 pyramid position."""
 
 import math
-import sys
 
 import numpy as np
 import rclpy
@@ -13,7 +12,7 @@ from stack_cups import stacking as S
 from stack_cups import tape as TP
 from stack_cups.align import align_arm
 from stack_cups.head_camera import HeadCamera
-from stack_cups.robot import CupRobot, StopRequested
+from stack_cups.robot import CupRobot, StopRequested, exit_process
 
 BASE_FRAME = "base_link"
 GRASP_FRAME = "link_grasp_center"
@@ -94,13 +93,19 @@ class PlaceCup(CupRobot):
         return snap, area, float(table_top), placed
 
     def make_slots(self, area, table_top):
-        center, axis, long_extent, short_extent = S.tape_frame(area)
+        # The row along the tape edge the base is parked parallel to, not along the
+        # tape's longest side (see stacking.row_frame)
         c = self.cfg
-        if not S.fits_tape(long_extent, short_extent, c["cup_rim_diameter"],
+        center, axis, along, across = S.row_frame(area, c["stack_row_from_edge"])
+        if not S.fits_tape(along, across, c["cup_rim_diameter"],
                            c["stack_gap"], c["stack_area_margin"],
                            c["stack_base_cups"]):
             raise RuntimeError(f"pyramid does not fit the visible tape "
-                               f"({long_extent:.2f} x {short_extent:.2f} m)")
+                               f"({along:.2f} m along the robot x {across:.2f} m)")
+        self.log(f"[SELECT] tape {along:.2f} m along the robot x {across:.2f} m across; base "
+                 f"row centered at base_link ({center[0]:+.3f}, {center[1]:+.3f}), "
+                 f"{math.degrees(math.atan2(axis[1], axis[0])):+.1f} deg from the base's x "
+                 f"axis")
         slots = S.pyramid_slots(center, axis, table_top, c["cup_height"],
                                 c["cup_rim_diameter"], c["stack_gap"],
                                 c["stack_base_cups"])
@@ -214,6 +219,11 @@ class PlaceCup(CupRobot):
         target_grasp_z = slot["contact_z"] + (
             self.cfg["cup_height"] - self.cfg["grasp_height"] if self.cfg["place_flip"]
             else self.cfg["grasp_height"])
+        # Let go stack_release_drop above contact: the gently held cup slips down in the
+        # fingers (sim: its rim 1 cm lower than grasp_height says), so lowering it all the
+        # way pushed its rim into the table, tipped it in the fingers, and it fell over
+        # when let go (sim, 2 of 6 placements). A short drop lands it rim down.
+        target_grasp_z += self.cfg["stack_release_drop"]
 
         snap, _, _, _ = self.observe()
         points = P.to_base(P.backproject(snap["depth"], snap["K_depth"], step=2),
@@ -240,8 +250,14 @@ class PlaceCup(CupRobot):
         if plan is None:
             raise RuntimeError(f"not safe to place at position {slot['index'] + 1}: {why}")
         elevated_lift = plan["lift"] + self.cfg["stack_approach_clearance"]
-        if elevated_lift > 1.1:
-            raise RuntimeError(f"approach lift {elevated_lift:.3f} m exceeds the safe lift range")
+        # After letting go, raise the open fingers above the placed cup's top before pulling
+        # the arm in: 2 cm up they were still beside the cup, and with the wrist turned
+        # (0.17 rad for position 1) a fingertip caught it and dragged it off the table (sim)
+        above_grasp = self.cfg["cup_height"] - (target_grasp_z - slot["contact_z"])
+        clear_lift = plan["lift"] + above_grasp + self.cfg["stack_approach_clearance"]
+        if max(elevated_lift, clear_lift) > 1.1:
+            raise RuntimeError(f"lift {max(elevated_lift, clear_lift):.3f} m to clear the placed "
+                               f"cup exceeds the safe lift range")
 
         self.confirm(f"lower and release the inverted cup at position {slot['index'] + 1}")
         self.set_phase("PLACE", f"lowering the inverted cup into position "
@@ -249,18 +265,37 @@ class PlaceCup(CupRobot):
         self.move_joint_precise("joint_lift", elevated_lift, (0.0, 1.1))
         self.move_joint_precise("wrist_extension", plan["extension"], (0.0, 0.52))
         self.move_joint_precise("joint_lift", plan["lift"], (0.0, 1.1))
-        self.move({"joint_gripper_finger_left": self.cfg["gripper_open"]})
+        # Let go by opening a little past the hold, not all the way: fully open, the
+        # fingers pushed the neighboring cups apart (S.release_opening)
+        held = self.joint_pos("joint_gripper_finger_left")
+        release = S.release_opening(held, self.cfg["place_release_open"],
+                                    self.cfg["gripper_open"])
+        self.log(f"[PLACE] letting go: fingers "
+                 f"{'unknown' if held is None else f'{held:+.3f}'} -> {release:+.3f} "
+                 f"(fully open {self.cfg['gripper_open']:+.3f})")
+        self.move({"joint_gripper_finger_left": release})
         self.wait_joint_still("joint_gripper_finger_left")
-        self.move_joint_precise("joint_lift", elevated_lift, (0.0, 1.1))
+        self.move_joint_precise("joint_lift", clear_lift, (0.0, 1.1))
         self.move_joint_precise("wrist_extension", 0.0, (0.0, 0.52))
 
-        _, verify_area, _, verify_cups = self.observe()
+        verify_snap, verify_area, _, verify_cups = self.observe()
         verified_cups = [cup for cup in verify_cups
                          if P.in_area(cup["cup"][:2], verify_area)]
         verified_positions = self.cup_positions_odom(verified_cups)
         occupied = S.occupied_slots(slots, verified_positions,
                                     self.cfg["stack_spot_xy_tol"],
                                     self.cfg["stack_spot_z_tol"])
+        if slot["index"] not in occupied:
+            # The red detection does not separate a cup resting on two others from them
+            # (sim: the finished 2-1 pyramid was seen as two cups at z 0.86, between the
+            # rows). Depth points standing on the spot, as SELECT counts them, show it.
+            points = P.to_base(P.backproject(verify_snap["depth"], verify_snap["K_depth"],
+                                             step=2), *verify_snap["T_base"])
+            n = self.spot_blocked(points, M.odom_to_base(slot["xy"], self.odom_pose()), slot)
+            if n:
+                self.log(f"[VERIFY] position {slot['index'] + 1}: not seen as a red cup, but "
+                         f"{n} depth points stand on it: taken as placed")
+                occupied.add(slot["index"])
         if slot["index"] not in occupied:
             seen = ", ".join(f"({q[0]:+.3f}, {q[1]:+.3f}, z {q[2]:.3f})"
                              for q in verified_positions) or "none"
@@ -294,8 +329,7 @@ def main():
     finally:
         if hasattr(node, "cmd_vel_pub"):
             node.safe_stop()
-        rclpy.try_shutdown()
-    sys.exit(0 if node.phase == "DONE" else 1)
+    exit_process(0 if node.phase == "DONE" else 1)
 
 
 if __name__ == "__main__":
