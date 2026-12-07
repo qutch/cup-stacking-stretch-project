@@ -182,13 +182,29 @@ verification. Each invocation places at most one cup.
 Cups start rim down, so `place_flip:=false` skips the flip. Per cup: `find_cup` picks up
 the closest loose cup, `carry_to_stack` parks at the tape, `place_cup` puts it in the next
 position. In the sim, `cups:=stack` has the demo's 3 cups rim down on the near side of the
-table (`face_down:=true` stands the loose cups of the other scenes rim down too):
+table (`face_down:=true` stands the loose cups of the other scenes rim down too).
+
+`stack_pyramid` runs all three steps for every cup in one process, on one node. Run as
+separate processes, each step spent 14-20 s in the sim starting Python, importing OpenCV
+and ROS, connecting to the driver and waiting for the camera, TF and odometry: about 45 s
+of every cup. It sets `grasp:=true`, `hold_windows:=false`,
+`carry_steps:=find_tape,square,align` and `place_flip:=false` for the steps itself, and
+stops at the first step that does not end DONE, with the cup to carry on from
+(`pyramid_first_cup`). Each log line names its step (`[stack_pyramid.find_cup]`), and
+`[PYRAMID]` lines give each step's and each cup's time. `sim/run_stack_loop.sh` and
+`robot/run_stack_loop_robot.sh` run it with their checks and a log per run.
 
 ```bash
 export MUJOCO_GL=osmesa      # in a VM: without it the sim's depth is broken
 ros2 launch stack_cups sim.launch.py cups:=stack use_mujoco_viewer:=false
 CFG=$(ros2 pkg prefix --share stack_cups)/config/sim.yaml
-# then three times:
+ros2 run stack_cups stack_pyramid --ros-args --params-file $CFG -p show_windows:=false
+ros2 run stack_cups stack_pyramid --ros-args --params-file $CFG -p pyramid_first_cup:=2  # carry on
+```
+
+The steps also still run on their own, one step at a time:
+
+```bash
 ros2 run stack_cups find_cup --ros-args --params-file $CFG -p show_windows:=false -p grasp:=true
 ros2 run stack_cups carry_to_stack --ros-args --params-file $CFG -p carry_steps:=find_tape,square,align
 ros2 run stack_cups place_cup --ros-args --params-file $CFG -p place_flip:=false
@@ -302,8 +318,11 @@ Differences between the real robot and the sim (roadmap 0.3, from the two driver
 
 | File (`stack_cups/stack_cups/`) | What it is |
 |---|---|
-| `cup_finder_controller.py` | The `find_cup` node: the phases below |
-| `carry_to_stack.py` | The `carry_to_stack` node (task 2): see [Carrying a cup to the stacking area](#carrying-a-cup-to-the-stacking-area) |
+| `cup_finder_controller.py` | The `find_cup` step: the phases below |
+| `carry_to_stack.py` | The `carry_to_stack` step (task 2): see [Carrying a cup to the stacking area](#carrying-a-cup-to-the-stacking-area) |
+| `place_cup_controller.py` | The `place_cup` step (task 4) |
+| `stack_pyramid.py` | The `stack_pyramid` node: the three steps for every cup, in one process (see [The 2-1 pyramid](#the-2-1-pyramid-cups-rim-down-the-demo)) |
+| `task.py` | `Task`: a step that runs on a shared `CupRobot` node. A process can make only one `HelloNode`, so the steps are not nodes themselves; a step reads what it does not have (`self.move`, `self.now`, ...) from the robot. Each step's `main()` makes a robot for it when run on its own |
 | `nav.py` | `Nav2`: AMCL's initial pose, Nav2 goals and Nav2's robot outline, from any `CupRobot` node |
 | `tape.py`, `carry.py` | Task 2's math, with no ROS: the taped area from color + depth; map poses, the carry outline, the grip check |
 | `robot.py` | `CupRobot`: the starter code's `HelloNode` plus checked joint moves, base moves steered by odometry, and the stop handling above |

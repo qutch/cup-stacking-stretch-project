@@ -263,4 +263,13 @@ PLACE_CUP = {
     "place_release_open": 1.0,
 }
 
-ALL = {**ROBOT, **CUP, **FIND_CUP, **CARRY, **PLACE_CUP}
+
+PYRAMID = {
+    # stack_pyramid: find_cup -> carry_to_stack -> place_cup for each cup, in one process
+    "pyramid_cups": 3,  # cups to place: 3 for the 2-1 pyramid
+    # cup to start at, e.g. 2 to carry on after cup 2 failed (the cups before it must
+    # already be on the tape; place_cup finds the next free spot itself)
+    "pyramid_first_cup": 1,
+}
+
+ALL = {**ROBOT, **CUP, **FIND_CUP, **CARRY, **PLACE_CUP, **PYRAMID}

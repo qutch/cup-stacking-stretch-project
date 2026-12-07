@@ -146,3 +146,7 @@
     place_flip: true
     place_release_open: 0.10     # past the hold (~+0.05): fingers to ~+0.15; fully open (0.45)
                                  # pushed the neighbor cups apart. First touch was ~+0.07
+
+    # ---------------------------------------------------------------- stack_pyramid
+    pyramid_cups: 3
+    pyramid_first_cup: 1

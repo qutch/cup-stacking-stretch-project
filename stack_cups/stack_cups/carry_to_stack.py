@@ -44,6 +44,7 @@ from stack_cups.align import align_arm, odom_note
 from stack_cups.head_camera import HeadCamera
 from stack_cups.nav import Nav2
 from stack_cups.robot import CupRobot, StopRequested, exit_process
+from stack_cups.task import apply_overrides, Task
 
 BASE_FRAME = "base_link"
 GRASP_FRAME = "link_grasp_center"
@@ -60,22 +61,28 @@ def deg(rad):
     return math.degrees(rad)
 
 
-class CarryToStack(CupRobot):
-    def __init__(self):
-        super().__init__()
+class CarryToStack(Task):
+    name = "carry_to_stack"
+
+    def __init__(self, robot):
+        super().__init__(robot)
         self.phase = "START"
         self.t_start = self.t_phase = None  # (ros time, wall time)
         self.grip0 = None  # finger position holding the cup
         self.tape_at = None  # last tape center, odom xyz (to point the head at)
 
-    def start(self, name="carry_to_stack"):
-        super().start(name)
+    def setup(self, camera=None, **overrides):
+        """Read the parameters (`overrides` replace some, as stack_pyramid does) and
+        use `camera`, or a new HeadCamera. The robot must be started."""
         defaults = {**params.CUP, **params.FIND_CUP, **params.CARRY}
-        self.cfg = {k: self.param(k, v) for k, v in defaults.items()}
+        cfg = {k: self.param(k, v) for k, v in defaults.items()}
+        self.cfg = apply_overrides(cfg, overrides)
         steps = str(self.cfg["carry_steps"]).replace(" ", "")
         self.steps = set(STEPS) if steps in ("", "all") else set(steps.split(","))
-        self.camera = HeadCamera(self)
-        self.nav = Nav2(self)
+        self.camera = camera or HeadCamera(self.robot)
+        # Nav2's action client only when a step uses it: stack_pyramid makes a new
+        # CarryToStack for every cup, on the same node
+        self.nav = Nav2(self.robot) if self.steps & {"localize", "navigate"} else None
 
     # ------------------------------------------------------------------ helpers
     def log(self, text):
@@ -106,7 +113,7 @@ class CarryToStack(CupRobot):
         /stop_the_robot also tells the gripper to hold where it is, which drops the grip
         force (seen in the sim) and could let the cup fall."""
         if self.grip0 is None:
-            super().safe_stop()
+            self.robot.safe_stop()
             return
         try:
             self.drive(0.0)
@@ -457,18 +464,20 @@ class CarryToStack(CupRobot):
 
 
 def main():
-    node = CarryToStack()
+    robot = CupRobot()
+    node = CarryToStack(robot)
     done = False
     try:
-        node.start("carry_to_stack")
+        robot.start(node.name)
+        node.setup()
         done = node.run()
     except KeyboardInterrupt:
-        if hasattr(node, "cmd_vel_pub"):
+        if hasattr(robot, "cmd_vel_pub"):
             node.get_logger().error("STOP: Ctrl+C")
             node.safe_stop()  # ROS is still up here (see CupRobot.start)
     finally:
-        if hasattr(node, "cmd_vel_pub"):
-            node.drive(0.0)
+        if hasattr(robot, "cmd_vel_pub"):
+            robot.drive(0.0)
     exit_process(0 if done else 1)
 
 

@@ -3,6 +3,8 @@
 Built from the shared pieces, which the other tasks (e.g. placing, task 4) reuse:
   - CupRobot (robot.py): the course starter's HelloNode plus checked moves and
     odometry-steered base moves
+  - Task (task.py): each step runs on a CupRobot it may share with the other steps
+    (stack_pyramid runs find_cup, carry_to_stack and place_cup on one node)
   - HeadCamera (head_camera.py): camera frames and fresh, median-of-samples measurements
   - align_arm (align.py): line the arm up with a target by odometry and the wrist yaw
   - perception.py, motion.py: the math, without ROS
@@ -53,6 +55,7 @@ from stack_cups import perception as P
 from stack_cups.align import align_arm, odom_note
 from stack_cups.head_camera import HeadCamera
 from stack_cups.robot import CupRobot, JointBlocked, StopRequested, exit_process
+from stack_cups.task import apply_overrides, Task
 
 BASE_FRAME = "base_link"
 GRASP_FRAME = "link_grasp_center"
@@ -63,21 +66,25 @@ class GraspFailed(RuntimeError):
     """The gripper did not get or keep the cup; worth backing off and trying again."""
 
 
-class FindCup(CupRobot):
-    def __init__(self):
-        super().__init__()
+class FindCup(Task):
+    name = "find_cup"
+
+    def __init__(self, robot):
+        super().__init__(robot)
         self.phase = "START"
         self.t_start = self.t_phase = None  # (ros time, wall time)
         self.target_odom = None  # xy (odom) of the cup being picked, once measured
 
-    def start(self, name="find_cup"):
-        super().start(name)
-        self.cfg = {k: self.param(k, v) for k, v in {**params.CUP, **params.FIND_CUP}.items()}
+    def setup(self, camera=None, **overrides):
+        """Read the parameters (`overrides` replace some, as stack_pyramid does) and
+        use `camera`, or a new HeadCamera. The robot must be started."""
+        cfg = {k: self.param(k, v) for k, v in {**params.CUP, **params.FIND_CUP}.items()}
+        self.cfg = apply_overrides(cfg, overrides)
         steps = str(self.cfg["steps"]).replace(" ", "")
         self.steps = set(STEPS) if steps in ("", "all") else set(steps.split(","))
         if self.cfg["show_windows"]:
             self.on_idle = lambda: cv2.waitKey(1)
-        self.camera = HeadCamera(self)
+        self.camera = camera or HeadCamera(self.robot)
 
     def step(self, name, what):
         """True if step `name` should run (it is in `steps`); with step_confirm, wait for
@@ -750,15 +757,17 @@ class FindCup(CupRobot):
 
 
 def main():
-    node = FindCup()
+    robot = CupRobot()
+    node = FindCup(robot)
     try:
-        node.start("find_cup")
+        robot.start(node.name)
+        node.setup()
         node.run()
     except KeyboardInterrupt:
-        if hasattr(node, "cmd_vel_pub"):
+        if hasattr(robot, "cmd_vel_pub"):
             node.get_logger().error("STOP: Ctrl+C")
     finally:
-        if hasattr(node, "cmd_vel_pub"):
+        if hasattr(robot, "cmd_vel_pub"):
             if node.phase == "DONE":
                 # Nothing is moving. Not safe_stop: the driver's /stop_the_robot also tells
                 # the gripper to stay where it is (sim and real driver), which drops the

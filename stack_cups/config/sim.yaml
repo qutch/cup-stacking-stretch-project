@@ -145,3 +145,7 @@
     stack_flip_lift: 0.95
     place_flip: true
     place_release_open: 1.0      # 1.0: open to gripper_open (sim)
+
+    # ---------------------------------------------------------------- stack_pyramid
+    pyramid_cups: 3
+    pyramid_first_cup: 1
