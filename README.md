@@ -770,6 +770,11 @@ which also sizes the sim's cups).
       `search_drive_max` each way (blind: robot.yaml allows only 0.4 m). A cup found off
       to the side is driven beside the arm. Sim: a cup 1.2 m ahead is found by the head
       and carried; with the head search off, the drive search finds it.
+      Red things more than `pick_max_along` ahead or behind are not picked (robot.yaml
+      1.2 m: a red thing 1.7 m behind, past the end of the table, was driven to). Depth
+      for a red blob is cut from the depth image with the blob's box converted into
+      depth pixels (`color_box_in_depth`): the robot's color and depth cameras differ in
+      focal length, and the color box alone missed cups away from the image center.
 - [x] **1.3 Drive to the cup's general area** (the `navigate` step, with `navigate:=true`):
       stow the arm (Nav2's footprint assumes it), then `BasicNavigator.goToPose` to
       `nav_goal_x/y/yaw` (map frame, arm side facing the table). Nav2 must be running

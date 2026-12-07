@@ -58,6 +58,7 @@
     red_min_area: 100
     ignore_taped: true
     cup_max_out: 1.2          # m out on the arm side: farther is out of reach
+    pick_max_along: 0.0       # m ahead/behind: farther is not driven to (0 = no limit)
     tape_hue_min: 95         # the sim tape is blue
     tape_hue_max: 130
     tape_sat_min: 120

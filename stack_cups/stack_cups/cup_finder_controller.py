@@ -136,6 +136,7 @@ class FindCup(Task):
             "tape_size": (c["tape_length"], c["tape_width"], c["tape_size_tol"]),
             "track_radius": c["track_radius"],
             "max_out": c["cup_max_out"],
+            "max_along": c["pick_max_along"],
             "split": {"min_rise": c["split_min_rise"]},
         }
         grasp = self.lookup(BASE_FRAME, GRASP_FRAME)
@@ -413,7 +414,8 @@ class FindCup(Task):
             found = self.look(pan, tilt)
             if found is not None:
                 self.log(f"[SEARCH] cup seen with the head at pan={pan:+.2f} tilt={tilt:+.2f}"
-                         f": at base ({found['cup'][0]:+.3f}, {found['cup'][1]:+.3f})")
+                         f": at base ({found['cup'][0]:+.3f}, {found['cup'][1]:+.3f}, "
+                         f"{found['cup'][2]:.3f})")
                 break
         if found is None and n > 0:
             self.move({"joint_head_pan": pan0, "joint_head_tilt": tilt0})
