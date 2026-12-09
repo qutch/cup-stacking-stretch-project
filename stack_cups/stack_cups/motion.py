@@ -41,13 +41,29 @@ def yaw_for_offset(dx, arm_len, max_yaw, sign, current_yaw=0.0):
     return float(sign * np.arcsin(shift / arm_len))
 
 
-def robust_center(points, max_spread):
+def robust_center(points, max_spread, min_agree=1.0):
     """Median of Nx3 points, the largest xy distance of any point from it, and whether
-    that spread is within `max_spread`."""
+    that spread is within `max_spread`. With min_agree < 1, points farther than
+    `max_spread` from the median are dropped when at least that share of the points is
+    left (then the median and spread are of those): a few bad samples do not fail a
+    measurement the rest agree on."""
     points = np.asarray(points, dtype=float)
     center = np.median(points, axis=0)
-    spread = float(np.max(np.linalg.norm(points[:, :2] - center[:2], axis=1)))
+    dist = np.linalg.norm(points[:, :2] - center[:2], axis=1)
+    keep = dist <= max_spread
+    if min_agree < 1.0 and not keep.all() and keep.sum() >= np.ceil(min_agree * len(points)):
+        points = points[keep]
+        center = np.median(points, axis=0)
+        dist = np.linalg.norm(points[:, :2] - center[:2], axis=1)
+    spread = float(np.max(dist))
     return center, spread, spread <= max_spread
+
+
+def rotate_about(v, axis, angle):
+    """Vector `v` turned by `angle` (rad, right hand) about the unit `axis` (Rodrigues)."""
+    v, a = np.asarray(v, float), np.asarray(axis, float) / np.linalg.norm(axis)
+    c, s = np.cos(angle), np.sin(angle)
+    return v * c + np.cross(a, v) * s + a * float(a @ v) * (1.0 - c)
 
 
 def base_to_odom(p_xy, pose):
@@ -64,3 +80,38 @@ def odom_to_base(p_xy, pose):
     c, s = np.cos(yaw), np.sin(yaw)
     dx, dy = float(p_xy[0]) - x, float(p_xy[1]) - y
     return np.array([c * dx + s * dy, -s * dx + c * dy])
+
+
+def poly_to_odom(poly, pose):
+    """A polygon's corners (Nx2 xy) in base_link -> in odom, given the base pose."""
+    return np.array([base_to_odom(p, pose) for p in np.asarray(poly, dtype=float)])
+
+
+def poly_to_base(poly, pose):
+    """A polygon's corners (Nx2 xy) in odom -> in base_link, given the base pose."""
+    return np.array([odom_to_base(p, pose) for p in np.asarray(poly, dtype=float)])
+
+
+LINEAR_JOINTS = ("joint_lift", "wrist_extension", "joint_arm")
+HEAD_JOINTS = ("joint_head_pan", "joint_head_tilt")
+ARM_JOINTS = ("wrist_extension", "joint_arm")
+
+
+def speed_limited(pose, rcfg):
+    """`pose` with (position, speed, acceleration) per joint, acceleration twice the
+    speed, if max_joint_speed_m and max_joint_speed_rad are both > 0; else unchanged.
+    Head joints use max_head_speed_rad and the arm max_arm_speed_m when those are > 0."""
+    lin, rot = rcfg["max_joint_speed_m"], rcfg["max_joint_speed_rad"]
+    if lin <= 0.0 or rot <= 0.0:
+        return pose
+    head, arm = rcfg.get("max_head_speed_rad", 0.0), rcfg.get("max_arm_speed_m", 0.0)
+    out = {}
+    for joint, x in pose.items():
+        if joint in HEAD_JOINTS and head > 0.0:
+            v = head
+        elif joint in ARM_JOINTS and arm > 0.0:
+            v = arm
+        else:
+            v = lin if joint in LINEAR_JOINTS else rot
+        out[joint] = (float(x), v, 2.0 * v)
+    return out

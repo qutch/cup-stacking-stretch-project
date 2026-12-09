@@ -146,3 +146,22 @@ def test_soft_cup_found_by_effort_rise():
     assert fake.commands[-2] == pytest.approx(0.175)
     assert pos == pytest.approx(0.175 - 0.02)
     assert fake.grip_effort_base == pytest.approx(-0.5)
+
+
+def test_wrist_yaw_offset_goes_on_the_command_only():
+    pose = {"joint_wrist_yaw": 0.1, "joint_lift": 0.7}
+    out = CupRobot.driver_pose(pose, 1.047)
+    assert out["joint_wrist_yaw"] == pytest.approx(1.147)
+    assert out["joint_lift"] == 0.7 and pose["joint_wrist_yaw"] == 0.1
+    limited = CupRobot.driver_pose({"joint_wrist_yaw": (0.1, 0.3, 0.6)}, -0.5)
+    assert limited["joint_wrist_yaw"] == pytest.approx((-0.4, 0.3, 0.6))
+    assert CupRobot.driver_pose(pose, 0.0) is pose
+
+
+def test_fingertips_meeting_is_not_a_cup():
+    # nothing between the fingers: the effort rises only once the fingertips press each
+    # other at the end of the close (as on the real robot)
+    fake = SoftCup(pos=0.3, cup=-0.095, per_unit=2000.0)
+    pos, contact = close(fake, step=0.025, effort_rise=4.0, min_open=0.05)
+    assert not contact
+    assert pos < -0.09
