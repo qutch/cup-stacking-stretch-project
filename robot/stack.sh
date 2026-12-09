@@ -8,12 +8,17 @@
 #   robot/stack.sh --offset 0.9          # wrist_yaw_offset in rad (default 0.873)
 #   robot/stack.sh 3 0.9                 # the same as --layers 3 --offset 0.9
 #   robot/stack.sh --layers 3 --first-cup 4    # carry on from cup 4 after a failure
-#   robot/stack.sh --no-survey           # find each cup from where the robot is, as before
+#   robot/stack.sh --no-survey           # no memory: find each cup from where the robot is
 #   robot/stack.sh --square-every-cup    # find_cup squares up to the table for every cup
 #
-# By default (robot.yaml) the run first looks for every loose cup at once and then goes
-# straight to each (pyramid_survey), and find_cup squares up to the table edge for the
-# first cup only (pyramid_square_once). --no-survey and --square-every-cup turn those off.
+# For the demo, robot/stack_memory.sh and robot/stack_no_memory.sh run this with the
+# memory on and off; they take the same options.
+#
+# --layers is also the number of cups on the table (--base 2 or 3). By default (robot.yaml)
+# the run first looks for every loose cup at once, remembers where each one is and then
+# goes straight to each (pyramid_survey, the memory), and find_cup squares up to the table
+# edge for the first cup only (pyramid_square_once). --survey turns the memory on whatever
+# the parameter file says; --no-survey and --square-every-cup turn those off.
 #
 # Other options go on to run_stack_loop_robot.sh as they are: --first-cup K, --cups N,
 # --windows, --square-tol RAD, --gripper-speed V, --build, --logs DIR, --config FILE (see
@@ -35,20 +40,22 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WS=${WS:-$(cd "$SCRIPT_DIR/../../.." && pwd)}
 export WS
 
-LAYERS=2 OFFSET=0.873 CFG="" CUPS="" SURVEY=1 SQUARE_ONCE=1 PASS=() POS=() AGAIN=()
+# SURVEY and SQUARE_ONCE: "" keeps what the parameter file says
+LAYERS=2 OFFSET=0.873 CFG="" CUPS="" SURVEY="" SQUARE_ONCE="" PASS=() POS=() AGAIN=()
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --layers) LAYERS=${2:-}; shift ;;
+        --layers|--base) LAYERS=${2:-}; shift ;;
         --offset|--wrist-yaw-offset|--wrist-yaw) OFFSET=${2:-}; shift ;;
         --config) CFG=${2:-}; shift ;;
         --cups) CUPS=${2:-}; shift ;;
-        --no-survey) SURVEY=0; AGAIN+=("$1") ;;
-        --square-every-cup) SQUARE_ONCE=0; AGAIN+=("$1") ;;
+        --survey) SURVEY=true; AGAIN+=("$1") ;;
+        --no-survey) SURVEY=false; AGAIN+=("$1") ;;
+        --square-every-cup) SQUARE_ONCE=false; AGAIN+=("$1") ;;
         --first-cup) PASS+=("$1" "${2:-}"); shift ;;
         --square-tol|--gripper-speed|--logs|--timeout|--step-timeout)
             PASS+=("$1" "${2:-}"); AGAIN+=("$1" "${2:-}"); shift ;;
         --no-confirm) ;;  # always on
-        -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) PASS+=("$1"); AGAIN+=("$1") ;;
         *) POS+=("$1") ;;
     esac
@@ -95,20 +102,24 @@ if ! grep -qE "^\s*stack_base_cups: $LAYERS\b" "$GEN"; then
     echo "could not set stack_base_cups in $GEN" >&2
     exit 1
 fi
-set_false() {  # set_false <parameter>: false in $GEN, if this code has it
+set_param() {  # set_param <parameter> true|false: in $GEN, if this code has it
     if grep -qE "^\s*$1:" "$GEN"; then
-        sed -i -E "s/^(\s*$1:).*/\1 false   # set by robot\/stack.sh/" "$GEN"
+        sed -i -E "s/^(\s*$1:).*/\1 $2   # set by robot\/stack.sh/" "$GEN"
+    elif [[ $2 == true ]]; then
+        echo "$SRC has no $1: this version of the code cannot turn it on" >&2
+        exit 1
     else
         echo "[stack] (this code has no $1: nothing to turn off)"
     fi
 }
-(( SURVEY )) || set_false pyramid_survey
-(( SQUARE_ONCE )) || set_false pyramid_square_once
+[[ -n $SURVEY ]] && set_param pyramid_survey "$SURVEY"
+[[ -n $SQUARE_ONCE ]] && set_param pyramid_square_once "$SQUARE_ONCE"
 state() { grep -E "^\s*$1:" "$GEN" | sed -E 's/^\s*[a-z_]+:\s*([a-z]+).*/\1/'; }
 survey=$(state pyramid_survey) square_once=$(state pyramid_square_once)
+case $survey in true) memory=on ;; false) memory=off ;; *) memory=n/a ;; esac
 
 echo "[stack] $LAYERS layers ($CUPS of $ALL cups), wrist_yaw_offset $OFFSET rad, no Enter" \
-     "presses; survey ${survey:-n/a}, square once ${square_once:-n/a}; parameters $GEN" \
+     "presses; memory (survey) $memory, square once ${square_once:-n/a}; parameters $GEN" \
      "(from $SRC)"
 
 # run_stack_loop_robot.sh stops the robot itself on Ctrl+C (its trap); tee -i keeps writing
@@ -139,6 +150,7 @@ if [[ -n $cup ]]; then
     (( ${#AGAIN[@]} )) && again+=" ${AGAIN[*]}"
     echo "[stack] to carry on from cup $cup (the cups before it stay on the tape), use this" \
          "rather than the line above:"
-    echo "  $0 $again"
+    # STACK_CMD: the script that ran this one (stack_memory.sh, stack_no_memory.sh)
+    echo "  ${STACK_CMD:-$0} $again"
 fi
 exit "$code"

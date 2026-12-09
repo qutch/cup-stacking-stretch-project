@@ -233,10 +233,33 @@ ros2 run stack_cups place_cup --ros-args --params-file $CFG -p place_flip:=false
 
 After letting go, `place_cup` raises the open fingers above the cup's top before pulling the
 arm in: with the wrist turned to reach a base position, a fingertip caught the cup and
-dragged it off the table. It lets go `stack_release_drop` (1.5 cm) above contact: the cup
+dragged it off the table. It lets go `stack_release_drop` above contact (1.5 cm in
+`sim.yaml`, 0.25 cm in `robot.yaml`): the cup
 slips down in the gently closed fingers, and lowering it all the way pushed its rim into the
 table and tipped it over. The top cup is checked in depth as well as by its red: the red
 detection sees it and the two cups under it as one blob.
+
+### The demo on the real robot
+
+Two scripts stack the whole pyramid on the robot with one command and no Enter presses,
+with and without the memory (`pyramid_survey`, above):
+
+```bash
+robot/stack_memory.sh              # finds every cup once, then goes straight to each
+robot/stack_no_memory.sh           # looks for the closest cup again for every cup
+robot/stack_memory.sh 3 0.9        # 3 cups on the table (3-2-1, 6 cups), wrist_yaw_offset 0.9
+robot/stack_no_memory.sh --layers 3 --offset 0.9   # the same with names
+```
+
+The first number is the cups on the table: 2 (the 2-1 pyramid, 3 cups, the default) or 3
+(3-2-1, 6 cups). The second is `wrist_yaw_offset` in rad (default 0.873, for
+stretch-re2-2204). Both run `robot/stack.sh`, which runs `robot/run_stack_loop_robot.sh`
+with its checks (driver, homed, runstop) and logs, so all of `robot/stack.sh --help`
+works with either. After a failure they print the line to carry on from the failed cup
+(`--first-cup K`). Before running: the driver and the head camera running (step 1 of
+[First runs on the real robot](#first-runs-on-the-real-robot)),
+the robot homed, the runstop released, every cup rim down on the table on the arm side and
+off the tape, and nothing on the tape. Stop at any time with Ctrl+C or the runstop button.
 
 ## Stopping and running step by step
 
